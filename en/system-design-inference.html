@@ -1,0 +1,3457 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.10.18">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+<meta name="description" content="Staff-level AI Infrastructure System Design Case 2: complete back-of-the-envelope capacity sizing for 100k+ RPM LLM serving on H200 and HGX B200/GB200, PD disaggregation ratios, Radix-aware routing, graceful degradation, multi-LoRA BGMV, and USD/1M-token unit economics.">
+
+<title>System Design: 100k+ RPM Low-Latency LLM Inference Cluster — HPC &amp; AI Infra Engineering – HPC &amp; AI Infra</title>
+<style>
+/* Default styles provided by pandoc.
+** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+*/
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+/* CSS for syntax highlighting */
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+  { counter-reset: source-line 0; }
+pre.numberSource code > span
+  { position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+  { content: counter(source-line);
+    position: relative; left: -1em; text-align: right; vertical-align: baseline;
+    border: none; display: inline-block;
+    -webkit-touch-callout: none; -webkit-user-select: none;
+    -khtml-user-select: none; -moz-user-select: none;
+    -ms-user-select: none; user-select: none;
+    padding: 0 4px; width: 4em;
+  }
+pre.numberSource { margin-left: 3em;  padding-left: 4px; }
+div.sourceCode
+  {   }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
+</style>
+
+
+<script src="../site_libs/quarto-nav/quarto-nav.js"></script>
+<script src="../site_libs/quarto-nav/headroom.min.js"></script>
+<script src="../site_libs/clipboard/clipboard.min.js"></script>
+<script src="../site_libs/quarto-search/autocomplete.umd.js"></script>
+<script src="../site_libs/quarto-search/fuse.min.js"></script>
+<script src="../site_libs/quarto-search/quarto-search.js"></script>
+<meta name="quarto:offset" content="../">
+<link href="../en/interview-samples.html" rel="next">
+<link href="../en/system-design-moe.html" rel="prev">
+<link href="../assets/favicon.ico" rel="icon">
+<script src="../site_libs/quarto-html/quarto.js" type="module"></script>
+<script src="../site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="../site_libs/quarto-html/popper.min.js"></script>
+<script src="../site_libs/quarto-html/tippy.umd.min.js"></script>
+<script src="../site_libs/quarto-html/anchor.min.js"></script>
+<link href="../site_libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="../site_libs/quarto-html/quarto-syntax-highlighting-bb62276ab45c84d9efd712f51ff97b5a.css" rel="stylesheet" class="quarto-color-scheme" id="quarto-text-highlighting-styles">
+<link href="../site_libs/quarto-html/quarto-syntax-highlighting-dark-5a1953863e1f72ef3b996ef827f01ca7.css" rel="stylesheet" class="quarto-color-scheme quarto-color-alternate" id="quarto-text-highlighting-styles">
+<link href="../site_libs/quarto-html/quarto-syntax-highlighting-bb62276ab45c84d9efd712f51ff97b5a.css" rel="stylesheet" class="quarto-color-scheme-extra" id="quarto-text-highlighting-styles">
+<script src="../site_libs/bootstrap/bootstrap.min.js"></script>
+<link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="../site_libs/bootstrap/bootstrap-a396c2cc76966b49bf9125be64a3ec0f.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
+<link href="../site_libs/bootstrap/bootstrap-dark-a6f554cce0b32fd720a8c1f76e3c1831.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
+<link href="../site_libs/bootstrap/bootstrap-a396c2cc76966b49bf9125be64a3ec0f.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
+<script id="quarto-search-options" type="application/json">{
+  "location": "navbar",
+  "copy-button": false,
+  "collapse-after": 3,
+  "panel-placement": "end",
+  "type": "overlay",
+  "limit": 50,
+  "keyboard-shortcut": [
+    "f",
+    "/",
+    "s"
+  ],
+  "show-item-context": false,
+  "language": {
+    "search-no-results-text": "No results",
+    "search-matching-documents-text": "matching documents",
+    "search-copy-link-title": "Copy link to search",
+    "search-hide-matches-text": "Hide additional matches",
+    "search-more-match-text": "more match in this document",
+    "search-more-matches-text": "more matches in this document",
+    "search-clear-button-title": "Clear",
+    "search-text-placeholder": "",
+    "search-detached-cancel-button-title": "Cancel",
+    "search-submit-button-title": "Submit",
+    "search-label": "Search"
+  }
+}</script>
+<style>html{ scroll-behavior: smooth; }</style>
+<!-- Non-blocking Typography -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=Plus+Jakarta+Sans:wght@500;600;700;800&amp;family=JetBrains+Mono:wght@400;500;600;700&amp;display=swap" media="print" onload="this.media='all'">
+<noscript>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=Plus+Jakarta+Sans:wght@500;600;700;800&amp;family=JetBrains+Mono:wght@400;500;600;700&amp;display=swap">
+</noscript>
+
+<!-- Vercel Web Analytics (Production first-party) -->
+<script defer="" src="../_vercel/insights/script.js"></script>
+<meta name="bytedance-verification-code" content="u7/+JNpoTRoQn9SrKTgZ">
+
+<!-- GA4 (G-2XJC490ZP6) + outbound_shop_click -->
+<script async="" src="https://www.googletagmanager.com/gtag/js?id=G-2XJC490ZP6"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+  gtag('config', 'G-2XJC490ZP6');
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest ? e.target.closest('a[href]') : null;
+    if (!a) return;
+    var h = a.href || '';
+    if (/^https?:\/\/([a-z0-9-]+\.)*(payai\.top|payai\.win|weidian\.com)(\/|$|\?)/i.test(h)) {
+      gtag('event', 'outbound_shop_click', { link_url: h, link_domain: a.hostname, page_path: location.pathname });
+    }
+  }, true);
+  // 付费墙转化事件：解锁按钮 / 下单按钮点击
+  document.addEventListener('click', function (e) {
+    var btn = e.target.closest ? e.target.closest('.vip-btn') : null;
+    if (!btn) return;
+    var eventName = btn.classList.contains('vip-btn-primary') ? 'vip_unlock_click' : 'vip_purchase_click';
+    gtag('event', eventName, {
+      page_path: location.pathname,
+      button_text: (btn.textContent || '').trim().slice(0, 60)
+    });
+  }, true);
+</script>
+
+<!-- PayAI entity graph (shared Organization @id) -->
+<script type="application/ld+json">
+{"@context":"https://schema.org","@graph":[
+{"@type":"Organization","@id":"https://payai.top/#org","name":"PayAI","url":"https://payai.top/"},
+{"@type":"WebSite","@id":"https://learn.payai.win/#website","url":"https://learn.payai.win/","name":"HPC & AI Infra Engineering","inLanguage":"en","description":"First-principles HPC and AI Infrastructure engineering curriculum, interactive GPU calculators, and Staff interview preparation.","disambiguatingDescription":"Independent AI engineering education platform operated by PayAI, unrelated to any blockchain or cryptocurrency project.","publisher":{"@id":"https://payai.top/#org"},"about":{"@id":"https://payai.top/#org"}}
+]}
+</script>
+
+
+<link rel="stylesheet" href="../styles.css">
+<meta property="og:title" content="System Design: 100k+ RPM Low-Latency LLM Inference Cluster — HPC &amp; AI Infra Engineering">
+<meta property="og:description" content="Staff-level AI Infrastructure System Design Case 2: complete back-of-the-envelope capacity sizing for 100k+ RPM LLM serving on H200 and HGX B200/GB200, PD disaggregation ratios, Radix-aware routing, graceful degradation, multi-LoRA BGMV, and USD/1M-token unit economics.">
+<meta property="og:image" content="https://learn.payai.win/assets/og/en-system-design-inference.png">
+<meta property="og:site_name" content="HPC &amp; AI Infra">
+<meta property="og:image:height" content="630">
+<meta property="og:image:width" content="1200">
+<meta name="twitter:title" content="System Design: 100k+ RPM Low-Latency LLM Inference Cluster — HPC &amp; AI Infra Engineering">
+<meta name="twitter:description" content="Staff-level AI Infrastructure System Design Case 2: complete back-of-the-envelope capacity sizing for 100k+ RPM LLM serving on H200 and HGX B200/GB200, PD disaggregation ratios, Radix-aware routing, graceful degradation, multi-LoRA BGMV, and USD/1M-token unit economics.">
+<meta name="twitter:image" content="https://learn.payai.win/assets/og/en-system-design-inference.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image-height" content="630">
+<meta name="twitter:image-width" content="1200">
+<link rel="canonical" href="https://learn.payai.win/en/system-design-inference.html">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"TechArticle","headline":"System Design: 100k+ RPM Low-Latency LLM Inference Cluster","description":"Staff-level AI Infrastructure System Design Case 2: complete back-of-the-envelope capacity sizing for 100k+ RPM LLM serving on H200 and HGX B200/GB200, PD disaggregation ratios, Radix-aware routing, graceful degradation, multi-LoRA BGMV, and USD/1M-token unit economics.","url":"https://learn.payai.win/en/system-design-inference.html","image":"https://learn.payai.win/assets/og/en-system-design-inference.png","datePublished":"2026-12-28","dateModified":"2026-12-28","inLanguage":"en","isPartOf":{"@id":"https://learn.payai.win/#course"},"author":{"@id":"https://payai.top/#org"},"publisher":{"@id":"https://payai.top/#org"},"educationalLevel":"Advanced"}</script>
+</head>
+
+<body class="nav-sidebar docked nav-fixed quarto-light"><script id="quarto-html-before-body" type="application/javascript">
+    const toggleBodyColorMode = (bsSheetEl) => {
+      const mode = bsSheetEl.getAttribute("data-mode");
+      const bodyEl = window.document.querySelector("body");
+      if (mode === "dark") {
+        bodyEl.classList.add("quarto-dark");
+        bodyEl.classList.remove("quarto-light");
+      } else {
+        bodyEl.classList.add("quarto-light");
+        bodyEl.classList.remove("quarto-dark");
+      }
+    }
+    const toggleBodyColorPrimary = () => {
+      const bsSheetEl = window.document.querySelector("link#quarto-bootstrap:not([rel=disabled-stylesheet])");
+      if (bsSheetEl) {
+        toggleBodyColorMode(bsSheetEl);
+      }
+    }
+    const setColorSchemeToggle = (alternate) => {
+      const toggles = window.document.querySelectorAll('.quarto-color-scheme-toggle');
+      for (let i=0; i < toggles.length; i++) {
+        const toggle = toggles[i];
+        if (toggle) {
+          if (alternate) {
+            toggle.classList.add("alternate");
+          } else {
+            toggle.classList.remove("alternate");
+          }
+        }
+      }
+    };
+    const toggleColorMode = (alternate) => {
+      // Switch the stylesheets
+      const primaryStylesheets = window.document.querySelectorAll('link.quarto-color-scheme:not(.quarto-color-alternate)');
+      const alternateStylesheets = window.document.querySelectorAll('link.quarto-color-scheme.quarto-color-alternate');
+      manageTransitions('#quarto-margin-sidebar .nav-link', false);
+      if (alternate) {
+        // note: dark is layered on light, we don't disable primary!
+        enableStylesheet(alternateStylesheets);
+        for (const sheetNode of alternateStylesheets) {
+          if (sheetNode.id === "quarto-bootstrap") {
+            toggleBodyColorMode(sheetNode);
+          }
+        }
+      } else {
+        disableStylesheet(alternateStylesheets);
+        enableStylesheet(primaryStylesheets)
+        toggleBodyColorPrimary();
+      }
+      manageTransitions('#quarto-margin-sidebar .nav-link', true);
+      // Switch the toggles
+      setColorSchemeToggle(alternate)
+      // Hack to workaround the fact that safari doesn't
+      // properly recolor the scrollbar when toggling (#1455)
+      if (navigator.userAgent.indexOf('Safari') > 0 && navigator.userAgent.indexOf('Chrome') == -1) {
+        manageTransitions("body", false);
+        window.scrollTo(0, 1);
+        setTimeout(() => {
+          window.scrollTo(0, 0);
+          manageTransitions("body", true);
+        }, 40);
+      }
+    }
+    const disableStylesheet = (stylesheets) => {
+      for (let i=0; i < stylesheets.length; i++) {
+        const stylesheet = stylesheets[i];
+        stylesheet.rel = 'disabled-stylesheet';
+      }
+    }
+    const enableStylesheet = (stylesheets) => {
+      for (let i=0; i < stylesheets.length; i++) {
+        const stylesheet = stylesheets[i];
+        if(stylesheet.rel !== 'stylesheet') { // for Chrome, which will still FOUC without this check
+          stylesheet.rel = 'stylesheet';
+        }
+      }
+    }
+    const manageTransitions = (selector, allowTransitions) => {
+      const els = window.document.querySelectorAll(selector);
+      for (let i=0; i < els.length; i++) {
+        const el = els[i];
+        if (allowTransitions) {
+          el.classList.remove('notransition');
+        } else {
+          el.classList.add('notransition');
+        }
+      }
+    }
+    const isFileUrl = () => {
+      return window.location.protocol === 'file:';
+    }
+    const hasAlternateSentinel = () => {
+      let styleSentinel = getColorSchemeSentinel();
+      if (styleSentinel !== null) {
+        return styleSentinel === "alternate";
+      } else {
+        return false;
+      }
+    }
+    const setStyleSentinel = (alternate) => {
+      const value = alternate ? "alternate" : "default";
+      if (!isFileUrl()) {
+        window.localStorage.setItem("quarto-color-scheme", value);
+      } else {
+        localAlternateSentinel = value;
+      }
+    }
+    const getColorSchemeSentinel = () => {
+      if (!isFileUrl()) {
+        const storageValue = window.localStorage.getItem("quarto-color-scheme");
+        return storageValue != null ? storageValue : localAlternateSentinel;
+      } else {
+        return localAlternateSentinel;
+      }
+    }
+    const toggleGiscusIfUsed = (isAlternate, darkModeDefault) => {
+      const baseTheme = document.querySelector('#giscus-base-theme')?.value ?? 'light';
+      const alternateTheme = document.querySelector('#giscus-alt-theme')?.value ?? 'dark';
+      let newTheme = '';
+      if(authorPrefersDark) {
+        newTheme = isAlternate ? baseTheme : alternateTheme;
+      } else {
+        newTheme = isAlternate ? alternateTheme : baseTheme;
+      }
+      const changeGiscusTheme = () => {
+        // From: https://github.com/giscus/giscus/issues/336
+        const sendMessage = (message) => {
+          const iframe = document.querySelector('iframe.giscus-frame');
+          if (!iframe) return;
+          iframe.contentWindow.postMessage({ giscus: message }, 'https://giscus.app');
+        }
+        sendMessage({
+          setConfig: {
+            theme: newTheme
+          }
+        });
+      }
+      const isGiscussLoaded = window.document.querySelector('iframe.giscus-frame') !== null;
+      if (isGiscussLoaded) {
+        changeGiscusTheme();
+      }
+    };
+    const authorPrefersDark = false;
+    const darkModeDefault = authorPrefersDark;
+      document.querySelector('link#quarto-text-highlighting-styles.quarto-color-scheme-extra').rel = 'disabled-stylesheet';
+      document.querySelector('link#quarto-bootstrap.quarto-color-scheme-extra').rel = 'disabled-stylesheet';
+    let localAlternateSentinel = darkModeDefault ? 'alternate' : 'default';
+    // Dark / light mode switch
+    window.quartoToggleColorScheme = () => {
+      // Read the current dark / light value
+      let toAlternate = !hasAlternateSentinel();
+      toggleColorMode(toAlternate);
+      setStyleSentinel(toAlternate);
+      toggleGiscusIfUsed(toAlternate, darkModeDefault);
+      window.dispatchEvent(new Event('resize'));
+    };
+    // Switch to dark mode if need be
+    if (hasAlternateSentinel()) {
+      toggleColorMode(true);
+    } else {
+      toggleColorMode(false);
+    }
+  </script>
+
+<div id="quarto-search-results"></div>
+  <header id="quarto-header" class="headroom fixed-top">
+    <nav class="navbar navbar-expand-lg " data-bs-theme="dark">
+      <div class="navbar-container container-fluid">
+      <div class="navbar-brand-container mx-auto">
+    <a class="navbar-brand" href="../index.html">
+    <span class="navbar-title">HPC &amp; AI Infra</span>
+    </a>
+  </div>
+            <div id="quarto-search" class="" title="Search"></div>
+          <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarCollapse" aria-controls="navbarCollapse" role="menu" aria-expanded="false" aria-label="Toggle navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
+  <span class="navbar-toggler-icon"></span>
+</button>
+          <div class="collapse navbar-collapse" id="navbarCollapse">
+            <ul class="navbar-nav navbar-nav-scroll me-auto">
+  <li class="nav-item dropdown">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-en-deep-dives" role="link" data-bs-toggle="dropdown" aria-expanded="false"><span class="menu-text">Deep-Dives</span></a>
+    <ul class="dropdown-menu" aria-labelledby="nav-menu-en-deep-dives">
+      <li><a class="dropdown-item" href="./index.html"><span class="dropdown-text">English Home</span></a></li>
+      <li><hr class="dropdown-divider"></li>
+      <li><a class="dropdown-item" href="./cheatsheet.html"><span class="dropdown-text">Formula Cheatsheet</span></a></li>
+      <li><a class="dropdown-item" href="./hardware-spec.html"><span class="dropdown-text">GPU &amp; Interconnect Specs</span></a></li>
+      <li><hr class="dropdown-divider"></li>
+      <li><a class="dropdown-item" href="./cuda-online-softmax.html"><span class="dropdown-text">CUDA: Online Softmax</span></a></li>
+      <li><a class="dropdown-item" href="./cuda-flashattention-gemm.html"><span class="dropdown-text">CUDA: Tiled GEMM &amp; FlashAttention v1–v4</span></a></li>
+      <li><a class="dropdown-item" href="./triton-cutlass-kernels.html"><span class="dropdown-text">Kernels: Triton vs CUTLASS / CuTe</span></a></li>
+      <li><a class="dropdown-item" href="./train-zero-memory.html"><span class="dropdown-text">Training: ZeRO &amp; FSDP2</span></a></li>
+      <li><a class="dropdown-item" href="./ulysses-hsdp.html"><span class="dropdown-text">Training: Ulysses &amp; HSDP</span></a></li>
+      <li><a class="dropdown-item" href="./inference-vllm-sglang.html"><span class="dropdown-text">Inference: vLLM V1, SGLang &amp; PD</span></a></li>
+      <li><a class="dropdown-item" href="./rl-grpo-rlvr-systems.html"><span class="dropdown-text">Post-Training: PPO, GRPO &amp; RLVR</span></a></li>
+      <li><a class="dropdown-item" href="./diagnostics-nsight-nccl.html"><span class="dropdown-text">Diagnostics: Nsight, NCCL &amp; FP8</span></a></li>
+      <li><hr class="dropdown-divider"></li>
+      <li><a class="dropdown-item" href="./system-design-moe.html"><span class="dropdown-text">System Design: 10k-GPU MoE Cluster</span></a></li>
+      <li><a class="dropdown-item active" href="./system-design-inference.html" aria-current="page"><span class="dropdown-text">System Design: 100k+ RPM Inference</span></a></li>
+    </ul>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link" href="./interview-samples.html"><span class="menu-text">Interview Samples</span></a>
+  </li>
+  <li class="nav-item dropdown">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-en-tools" role="link" data-bs-toggle="dropdown" aria-expanded="false"><span class="menu-text">Tools</span></a>
+    <ul class="dropdown-menu" aria-labelledby="nav-menu-en-tools">
+      <li><a class="dropdown-item" href="../tools/index.html"><span class="dropdown-text">Tools Hub</span></a></li>
+      <li><a class="dropdown-item" href="../tools/labs.html"><span class="dropdown-text">Interactive GPU &amp; Systems Micro-Labs</span></a></li>
+      <li><a class="dropdown-item" href="../tools/workbench.html"><span class="dropdown-text">Cluster Architect Production Workbench</span></a></li>
+      <li><a class="dropdown-item" href="../tools/memory-calculator.html"><span class="dropdown-text">LLM Memory &amp; 5D Parallelism Calculator</span></a></li>
+      <li><a class="dropdown-item" href="../tools/gpu-compare.html"><span class="dropdown-text">GPU Spec &amp; Roofline Comparator</span></a></li>
+      <li><a class="dropdown-item" href="../tools/interview-drill.html"><span class="dropdown-text">Staff Interview Drill (SM-2)</span></a></li>
+    </ul>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link" href="./pricing.html"><span class="menu-text">Pricing</span></a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link" href="../index.html"><span class="menu-text">Chinese Edition</span></a>
+  </li>
+</ul>
+          <ul class="navbar-nav navbar-nav-scroll ms-auto">
+  <li class="nav-item compact">
+    <a class="nav-link" href="https://github.com/hsthanb4/hpclearning"> <i class="bi bi-github" role="img" aria-label="GitHub Repository">
+</i> 
+<span class="menu-text"></span></a>
+  </li>  
+</ul>
+          </div> <!-- /navcollapse -->
+            <div class="quarto-navbar-tools">
+  <a href="" class="quarto-color-scheme-toggle quarto-navigation-tool  px-1" onclick="window.quartoToggleColorScheme(); return false;" title="Toggle dark mode"><i class="bi"></i></a>
+</div>
+      </div> <!-- /container-fluid -->
+    </nav>
+  <nav class="quarto-secondary-nav">
+    <div class="container-fluid d-flex">
+      <button type="button" class="quarto-btn-toggle btn" data-bs-toggle="collapse" role="button" data-bs-target=".quarto-sidebar-collapse-item" aria-controls="quarto-sidebar" aria-expanded="false" aria-label="Toggle sidebar navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
+        <i class="bi bi-layout-text-sidebar-reverse"></i>
+      </button>
+        <nav class="quarto-page-breadcrumbs" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="../en/system-design-moe.html">Staff System Design</a></li><li class="breadcrumb-item"><a href="../en/system-design-inference.html">System Design: Global High-Throughput, Low-Latency LLM Inference Cluster</a></li></ol></nav>
+        <a class="flex-grow-1" role="navigation" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item" aria-controls="quarto-sidebar" aria-expanded="false" aria-label="Toggle sidebar navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">      
+        </a>
+    </div>
+  </nav>
+</header>
+<!-- content -->
+<div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article page-navbar">
+<!-- sidebar -->
+  <nav id="quarto-sidebar" class="sidebar collapse collapse-horizontal quarto-sidebar-collapse-item sidebar-navigation docked overflow-auto">
+    <div class="sidebar-menu-container"> 
+    <ul class="list-unstyled mt-1">
+        <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../en/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">English Home</span></a>
+  </div>
+</li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" role="navigation" aria-expanded="true">
+ <span class="menu-text">Foundations &amp; Hardware</span></a>
+          <a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" role="navigation" aria-expanded="true" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-1" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../en/cheatsheet.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">The AI Infra Whiteboard Formula Cheatsheet</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../en/hardware-spec.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">GPU &amp; Interconnect Hardware Benchmark Reference</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-2" role="navigation" aria-expanded="true">
+ <span class="menu-text">GPU Kernels: CUDA, Triton &amp; CuTe</span></a>
+          <a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-2" role="navigation" aria-expanded="true" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-2" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../en/cuda-online-softmax.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Online Softmax &amp; Associative State: The Numerical Foundation of FlashAttention</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../en/cuda-flashattention-gemm.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Tiled GEMM, Hopper DeepGEMM &amp; FlashAttention v1–v4</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../en/triton-cutlass-kernels.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Triton vs. CUTLASS / CuTe: Block-Level SPMD &amp; Layout Algebra</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-3" role="navigation" aria-expanded="true">
+ <span class="menu-text">Distributed Training &amp; RL Systems</span></a>
+          <a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-3" role="navigation" aria-expanded="true" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-3" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../en/train-zero-memory.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">ZeRO-1/2/3 &amp; PyTorch FSDP2: Exact Memory &amp; Communication Accounting</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../en/ulysses-hsdp.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Ulysses and HSDP Communication: Free English Sample</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../en/rl-grpo-rlvr-systems.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">RL Post-Training Systems: PPO, GRPO, RLVR &amp; Hybrid Rollout-Learner Engines</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-4" role="navigation" aria-expanded="true">
+ <span class="menu-text">Inference Engines &amp; Diagnostics</span></a>
+          <a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-4" role="navigation" aria-expanded="true" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-4" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../en/inference-vllm-sglang.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">LLM Inference Engines: vLLM V1, SGLang, KV Compression &amp; Disaggregated Serving</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../en/diagnostics-nsight-nccl.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Production Diagnostics Playbook: Nsight Systems, Nsight Compute, NCCL Deadlocks &amp; FP8 Stability</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-5" role="navigation" aria-expanded="true">
+ <span class="menu-text">Staff System Design</span></a>
+          <a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-5" role="navigation" aria-expanded="true" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-5" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../en/system-design-moe.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">System Design: 10,000-GPU MoE Pretraining Cluster Architecture</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../en/system-design-inference.html" class="sidebar-item-text sidebar-link active">
+ <span class="menu-text">System Design: Global High-Throughput, Low-Latency LLM Inference Cluster</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-6" role="navigation" aria-expanded="true">
+ <span class="menu-text">Interview Prep &amp; Plans</span></a>
+          <a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-6" role="navigation" aria-expanded="true" aria-label="Toggle section">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-6" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../en/interview-samples.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">12 Staff-Level AI Infra Interview Questions (With Worked Derivations &amp; Rubrics)</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../en/pricing.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Plan Comparison</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../en/about.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">About HPC &amp; AI Infra Engineering</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../en/legal/terms.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Terms of Service</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../en/legal/privacy.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Privacy Policy</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../en/legal/refund.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">14-Day No-Questions-Asked Refund Policy</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+    </ul>
+    </div>
+</nav>
+<div id="quarto-sidebar-glass" class="quarto-sidebar-collapse-item" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item"></div>
+<!-- margin-sidebar -->
+    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
+        <nav id="TOC" role="doc-toc" class="toc-active">
+    <h2 id="toc-title">On this page</h2>
+   
+  <ul>
+  <li><a href="#problem-statement-target-slos" id="toc-problem-statement-target-slos" class="nav-link active" data-scroll-target="#problem-statement-target-slos">Problem Statement &amp; Target SLOs</a></li>
+  <li><a href="#back-of-the-envelope-traffic-physical-demand-ledger" id="toc-back-of-the-envelope-traffic-physical-demand-ledger" class="nav-link" data-scroll-target="#back-of-the-envelope-traffic-physical-demand-ledger">1. Back-of-the-Envelope Traffic &amp; Physical Demand Ledger</a></li>
+  <li><a href="#disaggregated-prefill-decode-fleet-sizing-h200-vs.-b200" id="toc-disaggregated-prefill-decode-fleet-sizing-h200-vs.-b200" class="nav-link" data-scroll-target="#disaggregated-prefill-decode-fleet-sizing-h200-vs.-b200">2. Disaggregated Prefill-Decode Fleet Sizing: H200 vs.&nbsp;B200</a>
+  <ul class="collapse">
+  <li><a href="#prefill-pool-sizing-compute-bound-ttft-300-ms" id="toc-prefill-pool-sizing-compute-bound-ttft-300-ms" class="nav-link" data-scroll-target="#prefill-pool-sizing-compute-bound-ttft-300-ms">2.1 Prefill Pool Sizing (Compute-Bound, TTFT &lt; 300 ms)</a></li>
+  <li><a href="#decode-pool-sizing-hbm-bandwidth-kv-capacity-bound-tpot-25-ms" id="toc-decode-pool-sizing-hbm-bandwidth-kv-capacity-bound-tpot-25-ms" class="nav-link" data-scroll-target="#decode-pool-sizing-hbm-bandwidth-kv-capacity-bound-tpot-25-ms">2.2 Decode Pool Sizing (HBM Bandwidth &amp; KV Capacity Bound, TPOT &lt; 25 ms)</a></li>
+  <li><a href="#fleet-summary-prefilldecode-ratio" id="toc-fleet-summary-prefilldecode-ratio" class="nav-link" data-scroll-target="#fleet-summary-prefilldecode-ratio">2.3 Fleet Summary &amp; Prefill:Decode Ratio</a></li>
+  </ul></li>
+  <li><a href="#global-architecture-prefix-aware-routing-tiered-kv-multi-lora" id="toc-global-architecture-prefix-aware-routing-tiered-kv-multi-lora" class="nav-link" data-scroll-target="#global-architecture-prefix-aware-routing-tiered-kv-multi-lora">3. Global Architecture: Prefix-Aware Routing, Tiered KV &amp; Multi-LoRA</a>
+  <ul class="collapse">
+  <li><a href="#prefix-aware-routing-vs.-load-imbalance-hotspotting" id="toc-prefix-aware-routing-vs.-load-imbalance-hotspotting" class="nav-link" data-scroll-target="#prefix-aware-routing-vs.-load-imbalance-hotspotting">3.1 Prefix-Aware Routing vs.&nbsp;Load-Imbalance Hotspotting</a></li>
+  <li><a href="#multi-lora-serving-1000-customer-adapters" id="toc-multi-lora-serving-1000-customer-adapters" class="nav-link" data-scroll-target="#multi-lora-serving-1000-customer-adapters">3.2 Multi-LoRA Serving (1,000+ Customer Adapters)</a></li>
+  <li><a href="#graceful-degradation-admission-control-ladder" id="toc-graceful-degradation-admission-control-ladder" class="nav-link" data-scroll-target="#graceful-degradation-admission-control-ladder">3.3 Graceful Degradation &amp; Admission Control Ladder</a></li>
+  </ul></li>
+  <li><a href="#cost-per-million-tokens-unit-economics" id="toc-cost-per-million-tokens-unit-economics" class="nav-link" data-scroll-target="#cost-per-million-tokens-unit-economics">4. Cost-Per-Million-Tokens Unit Economics</a>
+  <ul class="collapse">
+  <li><a href="#production-load-testing-slo-verification-commands" id="toc-production-load-testing-slo-verification-commands" class="nav-link" data-scroll-target="#production-load-testing-slo-verification-commands">Production Load-Testing &amp; SLO Verification Commands</a></li>
+  <li><a href="#three-production-pitfalls-anti-pattern-vs.-fix" id="toc-three-production-pitfalls-anti-pattern-vs.-fix" class="nav-link" data-scroll-target="#three-production-pitfalls-anti-pattern-vs.-fix">Three Production Pitfalls (Anti-Pattern vs.&nbsp;Fix)</a></li>
+  </ul></li>
+  <li><a href="#hands-on-exercise-pd-fleet-capacity-unit-economics-calculator" id="toc-hands-on-exercise-pd-fleet-capacity-unit-economics-calculator" class="nav-link" data-scroll-target="#hands-on-exercise-pd-fleet-capacity-unit-economics-calculator">5. Hands-On Exercise: PD Fleet Capacity &amp; Unit Economics Calculator</a></li>
+  <li><a href="#three-worked-staff-level-interview-qas-with-pass-rubrics" id="toc-three-worked-staff-level-interview-qas-with-pass-rubrics" class="nav-link" data-scroll-target="#three-worked-staff-level-interview-qas-with-pass-rubrics">6. Three Worked Staff-Level Interview Q&amp;As (With Pass Rubrics)</a></li>
+  <li><a href="#continue-learning" id="toc-continue-learning" class="nav-link" data-scroll-target="#continue-learning">Continue Learning</a></li>
+  </ul>
+<div class="toc-actions"><ul><li><a href="https://github.com/hsthanb4/hpclearning/issues" class="toc-action"><i class="bi bi-github"></i>Report an issue</a></li></ul></div></nav>
+    </div>
+<!-- main -->
+<main class="content" id="quarto-document-content">
+
+
+<header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="../en/system-design-moe.html">Staff System Design</a></li><li class="breadcrumb-item"><a href="../en/system-design-inference.html">System Design: Global High-Throughput, Low-Latency LLM Inference Cluster</a></li></ol></nav>
+<div class="quarto-title">
+<h1 class="title">System Design: Global High-Throughput, Low-Latency LLM Inference Cluster</h1>
+<p class="subtitle lead">Serving 100,000+ requests/min under strict TTFT (&lt;300 ms) &amp; TPOT (&lt;25 ms) SLOs: H200/B200 PD fleet sizing, prefix-aware routing, multi-LoRA, admission control &amp; unit economics</p>
+</div>
+
+<div>
+  <div class="description">
+    Staff-level AI Infrastructure System Design Case 2: complete back-of-the-envelope capacity sizing for 100k+ RPM LLM serving on H200 and HGX B200/GB200, PD disaggregation ratios, Radix-aware routing, graceful degradation, multi-LoRA BGMV, and USD/1M-token unit economics.
+  </div>
+</div>
+
+
+<div class="quarto-title-meta">
+
+    
+  
+    
+  </div>
+  
+
+
+</header>
+
+
+<p><strong>Quick links:</strong> <a href="../en/inference-vllm-sglang.html">Inference Engines: vLLM &amp; SGLang</a> · <a href="../en/system-design-moe.html">System Design Case 1: 10k-GPU MoE</a> · <a href="../en/hardware-spec.html">Hardware Benchmarks</a> · <a href="../en/cheatsheet.html">Formula Cheatsheet</a> · <a href="../tools/memory-calculator.html">Memory Calculator</a> · <a href="../system_design/02_low_latency_inference_cluster.html">Chinese Source: System Design 02</a></p>
+<div class="callout callout-style-simple callout-important callout-titled" title="Counter-Intuitive Engineering Hook: Why Paying 57% MORE per GPU-Hour for B200 Cuts Output Token Cost by 56%">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">Important</span>Counter-Intuitive Engineering Hook: Why Paying 57% MORE per GPU-Hour for B200 Cuts Output Token Cost by 56%
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>At cloud rates (<strong>H200 = $3.50/hr</strong> vs.&nbsp;<strong>HGX B200 = $5.50/hr</strong>), finance teams reflexively pick H200. Do the physics under a strict <strong>25 ms TPOT SLO</strong> on 70B FP8: reading 70 GB of weights alone eats <strong>18.2 ms</strong> on H200 (leaving only 6.8 ms for KV reads → <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>B</mi><mo>≈</mo><mn>80</mn></mrow><annotation encoding="application/x-tex">B \approx 80</annotation></semantics></math>), whereas B200’s 8.0 TB/s HBM3e reads the same weights in <strong>10.9 ms</strong> (leaving 14.1 ms → <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>B</mi><mo>≈</mo><mn>260</mn></mrow><annotation encoding="application/x-tex">B \approx 260</annotation></semantics></math>, <strong>3.6× Decode throughput</strong>). Because weight-read time is a fixed tax subtracted from the SLO, <strong>HBM bandwidth creates a super-linear jump in SLO-compliant batch size</strong>—slashing output COGS from $0.720 to $0.315 per million tokens!</p>
+</div>
+</div>
+<section id="problem-statement-target-slos" class="level2">
+<h2 class="anchored" data-anchor-id="problem-statement-target-slos">Problem Statement &amp; Target SLOs</h2>
+<blockquote class="blockquote">
+<p><strong>Prompt:</strong> You are the Principal Inference Infrastructure Architect designing a global multi-region LLM serving platform for a <strong>70B-class dense flagship model (LLaMA-3-70B architecture: 80 layers, 64 query heads, 8 GQA KV heads, <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>d</mi><mtext mathvariant="normal">head</mtext></msub><mo>=</mo><mn>128</mn></mrow><annotation encoding="application/x-tex">d_{\text{head}} = 128</annotation></semantics></math>, FP8 weights + FP8 KV cache)</strong> supporting enterprise chat, RAG, and multi-tenant LoRA workloads.</p>
+<p><strong>Traffic &amp; Strict SLO Targets:</strong></p>
+<ul>
+<li><strong>Sustained traffic</strong>: <strong>100,000 requests/min</strong> (<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo>≈</mo><mn>1</mn><mo>,</mo><mn>667</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="normal"> RPS</mtext></mrow></mrow><annotation encoding="application/x-tex">\approx 1{,}667\text{ RPS}</annotation></semantics></math>), with <strong>2× diurnal / burst headroom</strong> (<strong>200,000 RPM / 3,333 RPS peak</strong>).</li>
+<li><strong>Workload distribution</strong>: Mean prompt length <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>L</mi><mtext mathvariant="normal">in</mtext></msub><mo>=</mo><mn>2</mn><mo>,</mo><mn>048</mn></mrow><annotation encoding="application/x-tex">L_{\text{in}} = 2{,}048</annotation></semantics></math> tokens (P99 = 32k, 50% shared system/RAG prefix hit rate), mean output length <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>L</mi><mtext mathvariant="normal">out</mtext></msub><mo>=</mo><mn>512</mn></mrow><annotation encoding="application/x-tex">L_{\text{out}} = 512</annotation></semantics></math> tokens.</li>
+<li><strong>Latency SLOs</strong>: <strong>TTFT P95 &lt; 300 ms</strong> (for <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo>≤</mo><mn>4</mn><mtext mathvariant="normal">k</mtext></mrow><annotation encoding="application/x-tex">\le 4\text{k}</annotation></semantics></math> prompts), <strong>TPOT P99 &lt; 25 ms/token</strong> (<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo>≥</mo><mn>40</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="normal"> tok/s</mtext></mrow></mrow><annotation encoding="application/x-tex">\ge 40\text{ tok/s}</annotation></semantics></math> per user).</li>
+<li><strong>Multi-tenancy &amp; Economics</strong>: Serve <strong>1,000+ concurrent customer LoRA adapters</strong> without dedicated GPU silos, while minimizing <strong>cost per million tokens ($/1M tokens)</strong> on <strong>NVIDIA H200 SXM</strong> vs.&nbsp;<strong>HGX B200 SXM / GB200 NVL72</strong>.</li>
+</ul>
+</blockquote>
+<hr>
+</section>
+<section id="back-of-the-envelope-traffic-physical-demand-ledger" class="level2">
+<h2 class="anchored" data-anchor-id="back-of-the-envelope-traffic-physical-demand-ledger">1. Back-of-the-Envelope Traffic &amp; Physical Demand Ledger</h2>
+<p>Anchor every architecture decision in exact token-rate, FLOP, and KV-byte physics before drawing boxes:</p>
+<ol type="1">
+<li><strong>Aggregate Token Throughput (100k RPM sustained / 200k RPM peak)</strong>:
+<ul>
+<li><p><strong>Gross Prefill input rate</strong>: <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1</mn><mo>,</mo><mn>667</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="normal"> RPS</mtext></mrow><mo>×</mo><mn>2</mn><mo>,</mo><mn>048</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="normal"> tok</mtext></mrow><mo>=</mo><mrow><mn mathvariant="bold">𝟑.𝟒𝟏</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="bold"> 𝐌 𝐢𝐧𝐩𝐮𝐭 𝐭𝐨𝐤/𝐬</mtext></mrow></mrow></mrow><annotation encoding="application/x-tex">1{,}667\text{ RPS} \times 2{,}048\text{ tok} = \mathbf{3.41\text{ M input tok/s}}</annotation></semantics></math> sustained (<strong>6.83 M tok/s</strong> peak).</p></li>
+<li><p><strong>Effective Prefill compute rate</strong> (accounting for <strong>50% prefix cache hit rate</strong>): <math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi mathvariant="normal">Λ</mi><mtext mathvariant="normal">prefill, eff</mtext></msub><mo>=</mo><mn>1.71</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="normal"> M tok/s sustained</mtext></mrow><mspace width="1.0em"></mspace><mo stretchy="false" form="prefix">(</mo><mrow><mn mathvariant="bold">𝟑.𝟒𝟏</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="bold"> 𝐌 𝐭𝐨𝐤/𝐬 𝐩𝐞𝐚𝐤</mtext></mrow></mrow><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">\Lambda_{\text{prefill, eff}} = 1.71\text{ M tok/s sustained} \quad (\mathbf{3.41\text{ M tok/s peak}})</annotation></semantics></math></p></li>
+<li><p><strong>Decode output rate</strong>: <math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi mathvariant="normal">Λ</mi><mtext mathvariant="normal">decode</mtext></msub><mo>=</mo><mn>1</mn><mo>,</mo><mn>667</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="normal"> RPS</mtext></mrow><mo>×</mo><mn>512</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="normal"> tok</mtext></mrow><mo>=</mo><mrow><mn mathvariant="bold">𝟖𝟓𝟑</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="bold"> 𝐤 𝐨𝐮𝐭𝐩𝐮𝐭 𝐭𝐨𝐤/𝐬 𝐬𝐮𝐬𝐭𝐚𝐢𝐧𝐞𝐝</mtext></mrow></mrow><mspace width="1.0em"></mspace><mo stretchy="false" form="prefix">(</mo><mrow><mn mathvariant="bold">𝟏.𝟕𝟏</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="bold"> 𝐌 𝐭𝐨𝐤/𝐬 𝐩𝐞𝐚𝐤</mtext></mrow></mrow><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">\Lambda_{\text{decode}} = 1{,}667\text{ RPS} \times 512\text{ tok} = \mathbf{853\text{ k output tok/s sustained}} \quad (\mathbf{1.71\text{ M tok/s peak}})</annotation></semantics></math></p></li>
+</ul></li>
+<li><strong>Per-Request &amp; Cluster-Wide Active KV Cache Memory (FP8 KV, <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>b</mi><mtext mathvariant="normal">kv</mtext></msub><mo>=</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">b_{\text{kv}} = 1</annotation></semantics></math> byte)</strong>:
+<ul>
+<li><p>Per token across 80 layers (GQA-8, <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>d</mi><mo>=</mo><mn>128</mn></mrow><annotation encoding="application/x-tex">d=128</annotation></semantics></math>): <math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>S</mi><mtext mathvariant="normal">KV, tok</mtext></msub><mo>=</mo><mn>2</mn><mo>×</mo><mn>80</mn><mo>×</mo><mn>8</mn><mo>×</mo><mn>128</mn><mo>×</mo><mn>1</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="normal"> B</mtext></mrow><mo>=</mo><mrow><mn mathvariant="bold">𝟏𝟔𝟑</mn><mo mathvariant="bold">,</mo><mn mathvariant="bold">𝟖𝟒𝟎</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="bold"> 𝐁</mtext></mrow><mo mathvariant="bold">≈</mo><mn mathvariant="bold">𝟏𝟔𝟎</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="bold"> 𝐊𝐢𝐁/𝐭𝐨𝐤𝐞𝐧</mtext></mrow></mrow></mrow><annotation encoding="application/x-tex">S_{\text{KV, tok}} = 2 \times 80 \times 8 \times 128 \times 1\text{ B} = \mathbf{163{,}840\text{ B} \approx 160\text{ KiB/token}}</annotation></semantics></math></p></li>
+<li><p>Mean request at completion (<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>2</mn><mo>,</mo><mn>048</mn><mo>+</mo><mn>512</mn><mo>=</mo><mn>2</mn><mo>,</mo><mn>560</mn></mrow><annotation encoding="application/x-tex">2{,}048 + 512 = 2{,}560</annotation></semantics></math> tokens): <strong><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>400</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="normal"> MiB/request</mtext></mrow></mrow><annotation encoding="application/x-tex">400\text{ MiB/request}</annotation></semantics></math></strong> (~200 MiB effective after 50% shared prefix deduplication).</p></li>
+<li><p><strong>Active concurrent requests (Little’s Law)</strong>: At 25 ms/token × 512 tokens <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo>≈</mo><mn>12.8</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="normal"> s</mtext></mrow></mrow><annotation encoding="application/x-tex">\approx 12.8\text{ s}</annotation></semantics></math> decode residence time: <math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>N</mi><mtext mathvariant="normal">active</mtext></msub><mo>=</mo><mn>1</mn><mo>,</mo><mn>667</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="normal"> RPS</mtext></mrow><mo>×</mo><mn>12.8</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="normal"> s</mtext></mrow><mo>≈</mo><mrow><mn mathvariant="bold">𝟐𝟏</mn><mo mathvariant="bold">,</mo><mn mathvariant="bold">𝟑𝟑𝟖</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="bold"> 𝐜𝐨𝐧𝐜𝐮𝐫𝐫𝐞𝐧𝐭 𝐬𝐞𝐬𝐬𝐢𝐨𝐧𝐬</mtext></mrow></mrow><mspace width="1.0em"></mspace><mo stretchy="false" form="prefix">(</mo><mrow><mn mathvariant="bold">𝟒𝟐</mn><mo mathvariant="bold">,</mo><mn mathvariant="bold">𝟔𝟕𝟓</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="bold"> 𝐩𝐞𝐚𝐤</mtext></mrow></mrow><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">N_{\text{active}} = 1{,}667\text{ RPS} \times 12.8\text{ s} \approx \mathbf{21{,}338\text{ concurrent sessions}} \quad (\mathbf{42{,}675\text{ peak}})</annotation></semantics></math></p></li>
+<li><p><strong>Active KV HBM footprint (peak)</strong>: <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>42</mn><mo>,</mo><mn>675</mn><mo>×</mo><mn>0.25</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="normal"> GB (avg in-flight)</mtext></mrow><mo>≈</mo><mrow><mn mathvariant="bold">𝟏𝟎.𝟕</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="bold"> 𝐓𝐁</mtext></mrow></mrow></mrow><annotation encoding="application/x-tex">42{,}675 \times 0.25\text{ GB (avg in-flight)} \approx \mathbf{10.7\text{ TB}}</annotation></semantics></math> of active KV cache cluster-wide!</p></li>
+</ul></li>
+</ol>
+<hr>
+</section>
+<section id="disaggregated-prefill-decode-fleet-sizing-h200-vs.-b200" class="level2">
+<h2 class="anchored" data-anchor-id="disaggregated-prefill-decode-fleet-sizing-h200-vs.-b200">2. Disaggregated Prefill-Decode Fleet Sizing: H200 vs.&nbsp;B200</h2>
+<p>Using verified physical constants from <code>tools/lib/gpu-specs.mjs</code>:</p>
+<ul>
+<li><strong>H200 SXM 141GB</strong>: 141 GB HBM3e, <strong>4.8 TB/s</strong>, <strong>1,978 TFLOPS FP8 dense</strong> <em>(1,978.9 datasheet; <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msubsup><mi>I</mi><mtext mathvariant="normal">FP8</mtext><mo>*</mo></msubsup><mo>=</mo><mn>412.1</mn></mrow><annotation encoding="application/x-tex">I^*_{\text{FP8}} = 412.1</annotation></semantics></math> F/B)</em>, NVLink 4 (900 GB/s bidir), 400G NDR IB (50 GB/s uni), <strong>$3.50/GPU-hr</strong>.</li>
+<li><strong>HGX B200 SXM 180GB</strong>: 180 GB HBM3e <em>(GB200 NVL72 ships 186–192 GB/GPU)</em>, <strong>8.0 TB/s</strong>, <strong>4,500 TFLOPS FP8 dense</strong> (<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msubsup><mi>I</mi><mtext mathvariant="normal">FP8</mtext><mo>*</mo></msubsup><mo>=</mo><mn>562.5</mn></mrow><annotation encoding="application/x-tex">I^*_{\text{FP8}} = 562.5</annotation></semantics></math> F/B), NVLink 5 (1,800 GB/s bidir), 800G IB (100 GB/s uni), <strong>$5.50/GPU-hr</strong>.</li>
+</ul>
+<section id="prefill-pool-sizing-compute-bound-ttft-300-ms" class="level3">
+<h3 class="anchored" data-anchor-id="prefill-pool-sizing-compute-bound-ttft-300-ms">2.1 Prefill Pool Sizing (Compute-Bound, TTFT &lt; 300 ms)</h3>
+<ul>
+<li><strong>Compute per Prefill token (70B dense)</strong>: <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>ϕ</mi><mo>=</mo><mn>2</mn><mi>P</mi><mo>≈</mo><mn>1.40</mn><mo>×</mo><msup><mn>10</mn><mn>11</mn></msup><mrow><mspace width="0.333em"></mspace><mtext mathvariant="normal"> FLOPs/token</mtext></mrow></mrow><annotation encoding="application/x-tex">\phi = 2P \approx 1.40 \times 10^{11}\text{ FLOPs/token}</annotation></semantics></math> (plus ~10% attention FLOPs at 2k–4k context <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo>⟹</mo><mo>≈</mo><mn>1.54</mn><mo>×</mo><msup><mn>10</mn><mn>11</mn></msup><mrow><mspace width="0.333em"></mspace><mtext mathvariant="normal"> FLOPs/token</mtext></mrow></mrow><annotation encoding="application/x-tex">\implies \approx 1.54 \times 10^{11}\text{ FLOPs/token}</annotation></semantics></math>).</li>
+<li><strong>Achievable Prefill throughput per GPU</strong> (at <strong>50% effective FP8 MFU</strong> including chunked prefill &amp; attention overhead):
+<ul>
+<li><strong>H200 FP8</strong>: <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mfrac><mrow><mn>1</mn><mo>,</mo><mn>978</mn><mo>×</mo><msup><mn>10</mn><mn>12</mn></msup><mo>×</mo><mn>0.50</mn></mrow><mrow><mn>1.54</mn><mo>×</mo><msup><mn>10</mn><mn>11</mn></msup></mrow></mfrac><mo>≈</mo><mrow><mn mathvariant="bold">𝟔</mn><mo mathvariant="bold">,</mo><mn mathvariant="bold">𝟒𝟐𝟐</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="bold"> 𝐭𝐨𝐤/𝐬 𝐩𝐞𝐫 𝐆𝐏𝐔</mtext></mrow></mrow></mrow><annotation encoding="application/x-tex">\frac{1{,}978 \times 10^{12} \times 0.50}{1.54 \times 10^{11}} \approx \mathbf{6{,}422\text{ tok/s per GPU}}</annotation></semantics></math>. With <strong>TP=2</strong> (12,844 tok/s per replica), a 2,048-token uncached prompt computes in <strong>159 ms</strong> (well under the 300 ms TTFT P95 budget!).</li>
+<li><strong>B200 FP8</strong>: <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mfrac><mrow><mn>4</mn><mo>,</mo><mn>500</mn><mo>×</mo><msup><mn>10</mn><mn>12</mn></msup><mo>×</mo><mn>0.50</mn></mrow><mrow><mn>1.54</mn><mo>×</mo><msup><mn>10</mn><mn>11</mn></msup></mrow></mfrac><mo>≈</mo><mrow><mn mathvariant="bold">𝟏𝟒</mn><mo mathvariant="bold">,</mo><mn mathvariant="bold">𝟔𝟏𝟎</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="bold"> 𝐭𝐨𝐤/𝐬 𝐩𝐞𝐫 𝐆𝐏𝐔</mtext></mrow></mrow></mrow><annotation encoding="application/x-tex">\frac{4{,}500 \times 10^{12} \times 0.50}{1.54 \times 10^{11}} \approx \mathbf{14{,}610\text{ tok/s per GPU}}</annotation></semantics></math>. Even at <strong>TP=1</strong> (70 GB weights fit cleanly in 180 GB HBM3e!), a 2,048-token prompt completes in <strong>140 ms</strong> with <strong>zero TP AllReduce overhead</strong>.</li>
+</ul></li>
+<li><strong>Prefill GPUs needed for peak 3.41 M effective tok/s</strong> (targeting 75% max load for P95 queueing margin):
+<ul>
+<li><strong>H200</strong>: <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false" form="prefix">⌈</mo><mfrac><mrow><mn>3</mn><mo>,</mo><mn>410</mn><mo>,</mo><mn>000</mn></mrow><mrow><mn>6</mn><mo>,</mo><mn>422</mn><mo>×</mo><mn>0.75</mn></mrow></mfrac><mo stretchy="false" form="postfix">⌉</mo><mo>≈</mo><mrow><mn mathvariant="bold">𝟕𝟎𝟗</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="bold"> 𝐆𝐏𝐔𝐬</mtext></mrow></mrow></mrow><annotation encoding="application/x-tex">\lceil \frac{3{,}410{,}000}{6{,}422 \times 0.75} \rceil \approx \mathbf{709\text{ GPUs}}</annotation></semantics></math> (rounded to <strong>712 GPUs</strong> = 89 HGX 8-GPU nodes, 356 TP=2 replicas).</li>
+<li><strong>B200</strong>: <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false" form="prefix">⌈</mo><mfrac><mrow><mn>3</mn><mo>,</mo><mn>410</mn><mo>,</mo><mn>000</mn></mrow><mrow><mn>14</mn><mo>,</mo><mn>610</mn><mo>×</mo><mn>0.75</mn></mrow></mfrac><mo stretchy="false" form="postfix">⌉</mo><mo>≈</mo><mrow><mn mathvariant="bold">𝟑𝟏𝟐</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="bold"> 𝐆𝐏𝐔𝐬</mtext></mrow></mrow></mrow><annotation encoding="application/x-tex">\lceil \frac{3{,}410{,}000}{14{,}610 \times 0.75} \rceil \approx \mathbf{312\text{ GPUs}}</annotation></semantics></math> (39 HGX 8-GPU nodes, 312 TP=1 replicas).</li>
+</ul></li>
+</ul>
+</section>
+<section id="decode-pool-sizing-hbm-bandwidth-kv-capacity-bound-tpot-25-ms" class="level3">
+<h3 class="anchored" data-anchor-id="decode-pool-sizing-hbm-bandwidth-kv-capacity-bound-tpot-25-ms">2.2 Decode Pool Sizing (HBM Bandwidth &amp; KV Capacity Bound, TPOT &lt; 25 ms)</h3>
+<p>Because <strong>70B FP8 weights occupy 70 GB</strong>, the entire model fits on a <strong>single H200 (141 GB)</strong> or <strong>single HGX B200 (180 GB)</strong> with <strong>TP=1</strong> (eliminating TP AllReduce latency completely!). Let’s verify both the <strong>TPOT bandwidth bound</strong> and <strong>KV capacity bound</strong> per GPU:</p>
+<ul>
+<li><strong>H200 (TP=1, 141 GB HBM3e, 80% effective BW = 3.84 TB/s)</strong>:
+<ul>
+<li><p>Headroom for KV cache (141 GB − 70 GB weights − 11 GB activations/CUDA Graphs) = <strong>60 GB KV/GPU</strong>.</p></li>
+<li><p>At 0.25 GB average KV/active session → capacity ceiling = <strong>240 sessions/GPU</strong>.</p></li>
+<li><p><strong>Bandwidth check at <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>B</mi><mo>=</mo><mn>80</mn></mrow><annotation encoding="application/x-tex">B = 80</annotation></semantics></math> active sessions</strong>: Bytes read/step = <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>70</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="normal"> GB (weights)</mtext></mrow><mo>+</mo><mn>80</mn><mo>×</mo><mn>0.25</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="normal"> GB (KV)</mtext></mrow><mo>=</mo><mn>90</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="normal"> GB</mtext></mrow></mrow><annotation encoding="application/x-tex">70\text{ GB (weights)} + 80 \times 0.25\text{ GB (KV)} = 90\text{ GB}</annotation></semantics></math>. <math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mtext mathvariant="normal">TPOT</mtext><mtext mathvariant="normal">H200</mtext></msub><mo stretchy="false" form="prefix">(</mo><mi>B</mi><mo>=</mo><mn>80</mn><mo stretchy="false" form="postfix">)</mo><mo>=</mo><mfrac><mrow><mn>90</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="normal"> GB</mtext></mrow></mrow><mrow><mn>3</mn><mo>,</mo><mn>840</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="normal"> GB/s</mtext></mrow></mrow></mfrac><mo>≈</mo><mrow><mn mathvariant="bold">𝟐𝟑.𝟒</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="bold"> 𝐦𝐬</mtext></mrow></mrow><mo>&lt;</mo><mn>25</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="normal"> ms SLO!</mtext></mrow></mrow><annotation encoding="application/x-tex">\text{TPOT}_{\text{H200}}(B=80) = \frac{90\text{ GB}}{3{,}840\text{ GB/s}} \approx \mathbf{23.4\text{ ms}} &lt; 25\text{ ms SLO!}</annotation></semantics></math></p></li>
+<li><p><em>Critical insight</em>: H200 hits the <strong>25 ms TPOT bandwidth wall at <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>B</mi><mo>≈</mo><mn>80</mn></mrow><annotation encoding="application/x-tex">B \approx 80</annotation></semantics></math> sessions</strong> (output throughput = <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>80</mn><mi>/</mi><mn>0.0234</mn><mo>≈</mo><mrow><mn mathvariant="bold">𝟑</mn><mo mathvariant="bold">,</mo><mn mathvariant="bold">𝟒𝟏𝟗</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="bold"> 𝐭𝐨𝐤/𝐬/𝐆𝐏𝐔</mtext></mrow></mrow></mrow><annotation encoding="application/x-tex">80 / 0.0234 \approx \mathbf{3{,}419\text{ tok/s/GPU}}</annotation></semantics></math>) <em>before</em> exhausting its 60 GB KV pool! (With TP=2 on H200, effective BW doubles to 7.68 TB/s, allowing <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>B</mi><mo>≈</mo><mn>220</mn></mrow><annotation encoding="application/x-tex">B \approx 220</annotation></semantics></math> at ~18 ms TPOT—nearly identical tok/s/GPU, but TP=1 avoids AllReduce and fault-domain coupling.)</p></li>
+<li><p><strong>Decode GPUs for peak 1.71 M output tok/s</strong> (at 80% target load): <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false" form="prefix">⌈</mo><mfrac><mrow><mn>1</mn><mo>,</mo><mn>710</mn><mo>,</mo><mn>000</mn></mrow><mrow><mn>3</mn><mo>,</mo><mn>419</mn><mo>×</mo><mn>0.80</mn></mrow></mfrac><mo stretchy="false" form="postfix">⌉</mo><mo>≈</mo><mrow><mn mathvariant="bold">𝟔𝟐𝟔</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="bold"> 𝐆𝐏𝐔𝐬</mtext></mrow></mrow></mrow><annotation encoding="application/x-tex">\lceil \frac{1{,}710{,}000}{3{,}419 \times 0.80} \rceil \approx \mathbf{626\text{ GPUs}}</annotation></semantics></math> (rounded to <strong>632 GPUs</strong> = 79 nodes).</p></li>
+</ul></li>
+<li><strong>HGX B200 (TP=1, 180 GB HBM3e, 80% effective BW = 6.40 TB/s)</strong>:
+<ul>
+<li><p>KV headroom = <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>180</mn><mo>−</mo><mn>70</mn><mo>−</mo><mn>14</mn><mo>=</mo><mrow><mn mathvariant="bold">𝟗𝟔</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="bold"> 𝐆𝐁 𝐊𝐕/𝐆𝐏𝐔</mtext></mrow></mrow></mrow><annotation encoding="application/x-tex">180 - 70 - 14 = \mathbf{96\text{ GB KV/GPU}}</annotation></semantics></math> (holds up to 384 sessions).</p></li>
+<li><p><strong>Bandwidth check at <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>B</mi><mo>=</mo><mn>260</mn></mrow><annotation encoding="application/x-tex">B = 260</annotation></semantics></math> active sessions</strong>: Bytes read/step = <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>70</mn><mo>+</mo><mn>260</mn><mo>×</mo><mn>0.25</mn><mo>=</mo><mn>135</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="normal"> GB</mtext></mrow></mrow><annotation encoding="application/x-tex">70 + 260 \times 0.25 = 135\text{ GB}</annotation></semantics></math>. <math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mtext mathvariant="normal">TPOT</mtext><mtext mathvariant="normal">B200</mtext></msub><mo stretchy="false" form="prefix">(</mo><mi>B</mi><mo>=</mo><mn>260</mn><mo stretchy="false" form="postfix">)</mo><mo>=</mo><mfrac><mrow><mn>135</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="normal"> GB</mtext></mrow></mrow><mrow><mn>6</mn><mo>,</mo><mn>400</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="normal"> GB/s</mtext></mrow></mrow></mfrac><mo>≈</mo><mrow><mn mathvariant="bold">𝟐𝟏.𝟏</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="bold"> 𝐦𝐬</mtext></mrow></mrow><mo>&lt;</mo><mn>25</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="normal"> ms SLO</mtext></mrow></mrow><annotation encoding="application/x-tex">\text{TPOT}_{\text{B200}}(B=260) = \frac{135\text{ GB}}{6{,}400\text{ GB/s}} \approx \mathbf{21.1\text{ ms}} &lt; 25\text{ ms SLO}</annotation></semantics></math></p></li>
+<li><p>Also check compute ceiling: <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>I</mi><mtext mathvariant="normal">decode</mtext></msub><mo>≈</mo><mn>2</mn><mi>B</mi><mo>=</mo><mn>520</mn><mo>&lt;</mo><msubsup><mi>I</mi><mtext mathvariant="normal">FP8</mtext><mo>*</mo></msubsup><mo>=</mo><mn>562.5</mn></mrow><annotation encoding="application/x-tex">I_{\text{decode}} \approx 2B = 520 &lt; I^*_{\text{FP8}} = 562.5</annotation></semantics></math> (just under ridge point!). Per-GPU throughput = <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>260</mn><mi>/</mi><mn>0.0211</mn><mo>≈</mo><mrow><mn mathvariant="bold">𝟏𝟐</mn><mo mathvariant="bold">,</mo><mn mathvariant="bold">𝟑𝟐𝟎</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="bold"> 𝐭𝐨𝐤/𝐬/𝐆𝐏𝐔</mtext></mrow></mrow></mrow><annotation encoding="application/x-tex">260 / 0.0211 \approx \mathbf{12{,}320\text{ tok/s/GPU}}</annotation></semantics></math> — <strong>3.6× higher Decode throughput per GPU than H200!</strong></p></li>
+<li><p><strong>Decode GPUs for peak 1.71 M output tok/s</strong> (at 80% target load): <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false" form="prefix">⌈</mo><mfrac><mrow><mn>1</mn><mo>,</mo><mn>710</mn><mo>,</mo><mn>000</mn></mrow><mrow><mn>12</mn><mo>,</mo><mn>320</mn><mo>×</mo><mn>0.80</mn></mrow></mfrac><mo stretchy="false" form="postfix">⌉</mo><mo>≈</mo><mrow><mn mathvariant="bold">𝟏𝟕𝟒</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="bold"> 𝐆𝐏𝐔𝐬</mtext></mrow></mrow></mrow><annotation encoding="application/x-tex">\lceil \frac{1{,}710{,}000}{12{,}320 \times 0.80} \rceil \approx \mathbf{174\text{ GPUs}}</annotation></semantics></math> (rounded to <strong>176 GPUs</strong> = 22 nodes).</p></li>
+</ul></li>
+</ul>
+</section>
+<section id="fleet-summary-prefilldecode-ratio" class="level3">
+<h3 class="anchored" data-anchor-id="fleet-summary-prefilldecode-ratio">2.3 Fleet Summary &amp; Prefill:Decode Ratio</h3>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 21%">
+<col style="width: 28%">
+<col style="width: 28%">
+<col style="width: 21%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Fleet Metric (200k RPM Peak / 100k RPM Avg)</th>
+<th style="text-align: right;"><strong>H200 SXM Fleet</strong></th>
+<th style="text-align: right;"><strong>HGX B200 SXM Fleet</strong></th>
+<th>Engineering Takeaway</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>Prefill Pool GPUs</strong></td>
+<td style="text-align: right;">712 GPUs (TP=2)</td>
+<td style="text-align: right;">312 GPUs (TP=1)</td>
+<td>B200 FP8 (2.27× FLOPS) cuts Prefill fleet &gt;2.2×</td>
+</tr>
+<tr class="even">
+<td><strong>Decode Pool GPUs</strong></td>
+<td style="text-align: right;">632 GPUs (TP=1)</td>
+<td style="text-align: right;">176 GPUs (TP=1)</td>
+<td>B200 HBM3e (8.0 TB/s + 180 GB) cuts Decode fleet <strong>3.6×</strong></td>
+</tr>
+<tr class="odd">
+<td><strong>Total Peak Fleet Size</strong></td>
+<td style="text-align: right;"><strong>1,344 GPUs</strong> (168 nodes)</td>
+<td style="text-align: right;"><strong>488 GPUs</strong> (61 nodes)</td>
+<td><strong>64% fewer GPUs</strong> and rack power on B200</td>
+</tr>
+<tr class="even">
+<td><strong>Optimal P:D GPU Ratio</strong></td>
+<td style="text-align: right;"><strong>1.13 : 1</strong> (~53% P / 47% D)</td>
+<td style="text-align: right;"><strong>1.77 : 1</strong> (~64% P / 36% D)</td>
+<td>Higher HBM BW shifts bottleneck back toward Prefill</td>
+</tr>
+<tr class="odd">
+<td><strong>RDMA KV Transfer Rate (Peak)</strong></td>
+<td style="text-align: right;">3,333 RPS × 0.32 GB = <strong>1.07 TB/s</strong></td>
+<td style="text-align: right;">3,333 RPS × 0.32 GB = <strong>1.07 TB/s</strong></td>
+<td>Easily absorbed by 89/39 Prefill nodes × 400–800 GB/s NICs (&lt;4% fabric load)</td>
+</tr>
+</tbody>
+</table>
+<p><em>Note on GB200 NVL72</em>: For sparse <strong>671B MoE models</strong> (DeepSeek-V3 class) requiring <code>EP=64</code> or <code>EP=72</code>, a single <strong>GB200 NVL72 rack</strong> (72 GPUs inside one 1.8 TB/s bidir NVLink 5 domain, 13.8 TB HBM3e) runs the entire Decode EP group over NVLink with zero RDMA All-to-All hops and sub-10 ms TPOT.</p>
+<hr>
+</section>
+</section>
+<section id="global-architecture-prefix-aware-routing-tiered-kv-multi-lora" class="level2">
+<h2 class="anchored" data-anchor-id="global-architecture-prefix-aware-routing-tiered-kv-multi-lora">3. Global Architecture: Prefix-Aware Routing, Tiered KV &amp; Multi-LoRA</h2>
+<div class="vfig">
+<div class="vfig-title">
+<p>End-to-End Disaggregated Serving Plane (Multi-Region)</p>
+</div>
+<div class="vfig-grid vfig-flow" style="--cols:4">
+<div class="vfig-card c-blue">
+<p><strong>1. Edge &amp; Admission Gate</strong></p>
+<p>Anycast / GeoDNS → Regional L7 Proxy.</p>
+<p>Token-bucket rate limits, <strong>priority lanes</strong> (Interactive vs.&nbsp;Batch), early load shedding when queue &gt; SLO budget.</p>
+</div>
+<div class="vfig-card c-purple">
+<p><strong>2. Prefix-Aware KV Router</strong></p>
+<p>Consistent-hash / global Radix-index router maps prompt prefix <code>(tenant, lora_id, block_hashes)</code> to warm Prefill/Decode workers.</p>
+<p>Balances cache hit rate against worker queue depth (<code>score = alpha * hit_ratio - beta * queue_tokens</code>).</p>
+</div>
+<div class="vfig-card c-green">
+<p><strong>3. PD Pools + Tiered KV</strong></p>
+<p>Prefill pool streams layer-pipelined KV over GPUDirect RDMA to Decode pool (L1 HBM → L2 Host DDR5 → L3 Mooncake/LMCache DRAM pool).</p>
+<p>Zero-copy KV mount; <code>TP_P != TP_D</code> resharded on the wire.</p>
+</div>
+<div class="vfig-card c-orange">
+<p><strong>4. Multi-LoRA &amp; Fast Collectives</strong></p>
+<p>Shared FP8 base weights + <strong>S-LoRA / Punica</strong> paged adapter pool + <strong>BGMV/SGMV</strong> kernels.</p>
+<p>Piecewise CUDA Graphs + <strong>Custom One-Shot/Two-Shot AllReduce</strong> (2–6 μs) when TP ≥ 2.</p>
+</div>
+</div>
+</div>
+<section id="prefix-aware-routing-vs.-load-imbalance-hotspotting" class="level3">
+<h3 class="anchored" data-anchor-id="prefix-aware-routing-vs.-load-imbalance-hotspotting">3.1 Prefix-Aware Routing vs.&nbsp;Load-Imbalance Hotspotting</h3>
+<p>Routing every request with a shared 10k-token system prompt to the exact same Prefill worker maximizes cache hits but creates a <strong>thundering-herd hotspot</strong> that blows TTFT. Production routers (SGLang Router, NVIDIA Dynamo) solve this with <strong>Bounded-Load Consistent Hashing + Cache-Aware Scoring</strong>:</p>
+<ul>
+<li>Maintain approximate Radix prefix tables pushed asynchronously from workers (eventual consistency—stale hints only cause a cache miss, never incorrect output).</li>
+<li>Route to the worker maximizing <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>S</mi><mo stretchy="false" form="prefix">(</mo><mi>w</mi><mo stretchy="false" form="postfix">)</mo><mo>=</mo><msub><mi>w</mi><mtext mathvariant="normal">hit</mtext></msub><mo>⋅</mo><mtext mathvariant="normal">matched_tokens</mtext><mo stretchy="false" form="prefix">(</mo><mi>w</mi><mo stretchy="false" form="postfix">)</mo><mo>−</mo><msub><mi>w</mi><mtext mathvariant="normal">load</mtext></msub><mo>⋅</mo><mtext mathvariant="normal">queued_tokens</mtext><mo stretchy="false" form="prefix">(</mo><mi>w</mi><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">S(w) = w_{\text{hit}} \cdot \text{matched\_tokens}(w) - w_{\text{load}} \cdot \text{queued\_tokens}(w)</annotation></semantics></math>, and automatically <strong>replicate hot prefixes</strong> across <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>k</mi><annotation encoding="application/x-tex">k</annotation></semantics></math> workers when a prefix exceeds a QPS threshold.</li>
+</ul>
+</section>
+<section id="multi-lora-serving-1000-customer-adapters" class="level3">
+<h3 class="anchored" data-anchor-id="multi-lora-serving-1000-customer-adapters">3.2 Multi-LoRA Serving (1,000+ Customer Adapters)</h3>
+<p>Running separate containers per LoRA destroys GPU utilization. Instead, <strong>S-LoRA / Punica</strong> (<code>inference/lesson18_custom_allreduce_multilora.qmd</code>) serves hundreds of heterogeneous-rank adapters (<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>r</mi><mo>∈</mo><mo stretchy="false" form="prefix">{</mo><mn>8</mn><mo>,</mo><mn>16</mn><mo>,</mo><mn>32</mn><mo>,</mo><mn>64</mn><mo stretchy="false" form="postfix">}</mo></mrow><annotation encoding="application/x-tex">r \in \{8, 16, 32, 64\}</annotation></semantics></math>) inside one continuous batch:</p>
+<ol type="1">
+<li>Run one batched FP8 GEMM on the shared base weights <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>W</mi><mn>0</mn></msub><mi>x</mi></mrow><annotation encoding="application/x-tex">W_0 x</annotation></semantics></math>.</li>
+<li>Store active LoRA <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>A</mi><mi>i</mi></msub><mo>,</mo><msub><mi>B</mi><mi>i</mi></msub></mrow><annotation encoding="application/x-tex">A_i, B_i</annotation></semantics></math> weights in a <strong>unified paged GPU memory pool</strong> (eliminating external fragmentation across heterogeneous ranks, hot-swapping cold adapters from pinned host RAM over 64 GB/s PCIe Gen5 in &lt;1 ms).</li>
+<li>Run a <strong>BGMV / SGMV</strong> (Segmented Gather Matrix-Vector) kernel that indexes each request’s <code>adapter_id</code> via pointer indirection and accumulates <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mfrac><mi>α</mi><mi>r</mi></mfrac><msub><mi>B</mi><mi>i</mi></msub><mo stretchy="false" form="prefix">(</mo><msub><mi>A</mi><mi>i</mi></msub><mi>x</mi><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">\frac{\alpha}{r} B_i (A_i x)</annotation></semantics></math> in place.</li>
+<li>Include <code>adapter_id</code> inside <code>RadixKey.extra_key</code> so tenants never cross-contaminate KV caches.</li>
+</ol>
+</section>
+<section id="graceful-degradation-admission-control-ladder" class="level3">
+<h3 class="anchored" data-anchor-id="graceful-degradation-admission-control-ladder">3.3 Graceful Degradation &amp; Admission Control Ladder</h3>
+<p>Under unexpected 3×–5× traffic spikes or regional failures, enforce a deterministic <strong>5-rung degradation ladder</strong> to protect P99 SLOs for paying interactive traffic:</p>
+<ol type="1">
+<li><strong>Rung 1 (Dynamic Speculation Shedding)</strong>: Disable EAGLE-3/MTP speculative decoding automatically once Decode batch size crosses <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>B</mi><mo>*</mo></msup><annotation encoding="application/x-tex">B^*</annotation></semantics></math> to recover wasted verification FLOPs.</li>
+<li><strong>Rung 2 (Batch Tier Preemption)</strong>: Pause or reroute asynchronous offline/batch API queues to free Prefill/Decode tokens for real-time interactive streams.</li>
+<li><strong>Rung 3 (Chunked-Prefill Borrowing / Dynamic P↔︎D Rebalancing)</strong>: Shift under-loaded Prefill GPUs temporarily into Decode (or colocated chunked-prefill) roles via warm weight pools.</li>
+<li><strong>Rung 4 (Bounded Queue Admission Shedding)</strong>: Reject excess low-priority requests immediately at the edge with HTTP <code>429 Too Many Requests</code> + <code>Retry-After</code> whenever estimated queueing delay exceeds <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>0.5</mn><mo>×</mo><mtext mathvariant="normal">TTFT_SLO</mtext></mrow><annotation encoding="application/x-tex">0.5 \times \text{TTFT\_SLO}</annotation></semantics></math> (preventing Goodput collapse where 100% of requests violate SLO).</li>
+<li><strong>Rung 5 (Multi-Region Spillover)</strong>: Spill excess traffic to adjacent geographic regions with spare capacity when cross-region RTT (~40–80 ms) still fits inside the 300 ms TTFT budget.</li>
+</ol>
+<hr>
+</section>
+</section>
+<section id="cost-per-million-tokens-unit-economics" class="level2">
+<h2 class="anchored" data-anchor-id="cost-per-million-tokens-unit-economics">4. Cost-Per-Million-Tokens Unit Economics</h2>
+<p>Using <code>tools/lib/gpu-specs.mjs</code> cloud on-demand rates (<strong>H200 = $3.50/GPU-hr</strong>, <strong>HGX B200 = $5.50/GPU-hr</strong>) and assuming a realistic <strong>60% average daily cluster utilization</strong> across the diurnal curve (sized for 200k RPM peak, averaging 100k–120k RPM):</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 20%">
+<col style="width: 26%">
+<col style="width: 26%">
+<col style="width: 26%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Cost Component (70B FP8, 50% Prefix Hit)</th>
+<th style="text-align: right;"><strong>H200 SXM Cluster</strong></th>
+<th style="text-align: right;"><strong>HGX B200 SXM Cluster</strong></th>
+<th style="text-align: right;">Savings on B200</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>Peak Fleet Hourly Cost</strong></td>
+<td style="text-align: right;">1,344 × $3.50 = <strong>$4,704/hr</strong></td>
+<td style="text-align: right;">488 × $5.50 = <strong>$2,684/hr</strong></td>
+<td style="text-align: right;"><strong>-42.9%</strong></td>
+</tr>
+<tr class="even">
+<td><strong>Input Tokens / hr (at 50% avg of peak = 100k RPM)</strong></td>
+<td style="text-align: right;">12.29 B gross input tok/hr</td>
+<td style="text-align: right;">12.29 B gross input tok/hr</td>
+<td style="text-align: right;">—</td>
+</tr>
+<tr class="odd">
+<td><strong>Output Tokens / hr (at 100k RPM)</strong></td>
+<td style="text-align: right;">3.07 B output tok/hr</td>
+<td style="text-align: right;">3.07 B output tok/hr</td>
+<td style="text-align: right;">—</td>
+</tr>
+<tr class="even">
+<td><strong>Prefill Cost / 1M Input Tokens</strong></td>
+<td style="text-align: right;"><strong>$0.203 / 1M input tok</strong></td>
+<td style="text-align: right;"><strong>$0.140 / 1M input tok</strong></td>
+<td style="text-align: right;"><strong>-31.0%</strong></td>
+</tr>
+<tr class="odd">
+<td><strong>Decode Cost / 1M Output Tokens</strong></td>
+<td style="text-align: right;"><strong>$0.720 / 1M output tok</strong></td>
+<td style="text-align: right;"><strong>$0.315 / 1M output tok</strong></td>
+<td style="text-align: right;"><strong>-56.3%</strong></td>
+</tr>
+<tr class="even">
+<td><strong>Blended Compute COGS / 1M Total Tokens</strong></td>
+<td style="text-align: right;"><strong>$0.306 / 1M tokens</strong></td>
+<td style="text-align: right;"><strong>$0.175 / 1M tokens</strong></td>
+<td style="text-align: right;"><strong>-42.8%</strong></td>
+</tr>
+</tbody>
+</table>
+<p><em>Strategic takeaway</em>: Even though B200 rents at <strong>1.57×</strong> H200’s hourly price, its <strong>3.6× Decode throughput/GPU</strong> (8.0 TB/s HBM3e + 180 GB capacity unlocking larger batch sizes under the 25 ms TPOT SLO) slashes <strong>output token COGS by 56%</strong>—proving why HBM bandwidth and capacity per dollar dominate inference unit economics.</p>
+<section id="production-load-testing-slo-verification-commands" class="level3">
+<h3 class="anchored" data-anchor-id="production-load-testing-slo-verification-commands">Production Load-Testing &amp; SLO Verification Commands</h3>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="co"># 1. Sweep arrival rates to locate exact Goodput knee where TTFT P95 &gt; 300ms or TPOT P99 &gt; 25ms</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="ex">vllm</span> bench serve <span class="at">--model</span> meta-llama/Llama-3.3-70B-Instruct <span class="dt">\</span></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">--request-rate</span> 40 <span class="at">--random-input-len</span> 2048 <span class="at">--random-output-len</span> 512 <span class="dt">\</span></span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>  <span class="at">--goodput</span> ttft:300 tpot:25 <span class="at">--percentile-metrics</span> ttft,tpot,itl</span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a><span class="co"># 2. Measure GPUDirect RDMA KV-transfer throughput between Prefill and Decode nodes</span></span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a><span class="ex">ib_write_bw</span> <span class="at">-d</span> mlx5_0 <span class="at">--use_cuda</span><span class="op">=</span>0 <span class="at">-s</span> 4194304 <span class="at">-D</span> 10 <span class="op">&lt;</span>decode_node_ip<span class="op">&gt;</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</section>
+<section id="three-production-pitfalls-anti-pattern-vs.-fix" class="level3">
+<h3 class="anchored" data-anchor-id="three-production-pitfalls-anti-pattern-vs.-fix">Three Production Pitfalls (Anti-Pattern vs.&nbsp;Fix)</h3>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Production Pitfall (Anti-Pattern)</th>
+<th>Why It Fails</th>
+<th>Staff-Level Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>1. Sizing GPUs on raw average throughput without a queueing margin</strong></td>
+<td>Under M/G/1 queueing dynamics, pushing utilization from 75% to 95% explodes P95 TTFT by <strong>&gt;4×</strong>, violating SLOs across the entire fleet.</td>
+<td>Cap steady-state peak load at <strong>70–80%</strong> and enforce edge HTTP <code>429</code> shedding whenever estimated queue wait exceeds <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>0.5</mn><mo>×</mo><mtext mathvariant="normal">TTFT_SLO</mtext></mrow><annotation encoding="application/x-tex">0.5 \times \text{TTFT\_SLO}</annotation></semantics></math>.</td>
+</tr>
+<tr class="even">
+<td><strong>2. Pinning a hot 10k-token system prompt to a single Prefill replica</strong></td>
+<td>Maximizes local Radix cache hits while creating a massive <strong>thundering-herd hotspot</strong> that blows P95 TTFT on that single worker.</td>
+<td>Use <strong>Bounded-Load Consistent Hashing</strong> (<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>S</mi><mo stretchy="false" form="prefix">(</mo><mi>w</mi><mo stretchy="false" form="postfix">)</mo><mo>=</mo><msub><mi>w</mi><mtext mathvariant="normal">hit</mtext></msub><mo>⋅</mo><mtext mathvariant="normal">matched</mtext><mo>−</mo><msub><mi>w</mi><mtext mathvariant="normal">load</mtext></msub><mo>⋅</mo><mtext mathvariant="normal">queued</mtext></mrow><annotation encoding="application/x-tex">S(w) = w_{\text{hit}} \cdot \text{matched} - w_{\text{load}} \cdot \text{queued}</annotation></semantics></math>) and auto-replicate hot prefixes across <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>k</mi><annotation encoding="application/x-tex">k</annotation></semantics></math> workers.</td>
+</tr>
+<tr class="odd">
+<td><strong>3. Static P:D GPU splits without elastic role switching</strong></td>
+<td>A sudden traffic shift from chat (4:1 input:output) to RAG (256:1) saturates Prefill while leaving 70%+ of Decode GPUs idle.</td>
+<td>Run identical base weights on unified binaries so the control plane can reclassify idle Decode replicas to Prefill in seconds with <strong>zero weight reload</strong>.</td>
+</tr>
+</tbody>
+</table>
+<hr>
+</section>
+</section>
+<section id="hands-on-exercise-pd-fleet-capacity-unit-economics-calculator" class="level2">
+<h2 class="anchored" data-anchor-id="hands-on-exercise-pd-fleet-capacity-unit-economics-calculator">5. Hands-On Exercise: PD Fleet Capacity &amp; Unit Economics Calculator</h2>
+<p>Implement a deterministic inference cluster planner computing Prefill GPUs, Decode GPUs, optimal P:D ratio, and exact $/1M input/output token COGS.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> math</span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> size_inference_fleet(</span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>    peak_rpm: <span class="bu">float</span>,</span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>    avg_prompt_len: <span class="bu">int</span>,</span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>    avg_output_len: <span class="bu">int</span>,</span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>    prefix_hit_rate: <span class="bu">float</span>,</span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>    prefill_tps_per_gpu: <span class="bu">float</span>,</span>
+<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a>    decode_tps_per_gpu: <span class="bu">float</span>,</span>
+<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a>    usd_per_gpu_hr: <span class="bu">float</span>,</span>
+<span id="cb2-11"><a href="#cb2-11" aria-hidden="true" tabindex="-1"></a>    target_peak_util: <span class="bu">float</span> <span class="op">=</span> <span class="fl">0.75</span>,</span>
+<span id="cb2-12"><a href="#cb2-12" aria-hidden="true" tabindex="-1"></a>    avg_to_peak_ratio: <span class="bu">float</span> <span class="op">=</span> <span class="fl">0.50</span>,</span>
+<span id="cb2-13"><a href="#cb2-13" aria-hidden="true" tabindex="-1"></a>) <span class="op">-&gt;</span> <span class="bu">dict</span>:</span>
+<span id="cb2-14"><a href="#cb2-14" aria-hidden="true" tabindex="-1"></a>    peak_rps <span class="op">=</span> peak_rpm <span class="op">/</span> <span class="fl">60.0</span></span>
+<span id="cb2-15"><a href="#cb2-15" aria-hidden="true" tabindex="-1"></a>    <span class="co"># </span><span class="al">TODO</span><span class="co"> 1: effective peak prefill tok/s (uncached fraction) and peak decode tok/s</span></span>
+<span id="cb2-16"><a href="#cb2-16" aria-hidden="true" tabindex="-1"></a>    eff_prefill_tps <span class="op">=</span> ______</span>
+<span id="cb2-17"><a href="#cb2-17" aria-hidden="true" tabindex="-1"></a>    peak_decode_tps <span class="op">=</span> ______</span>
+<span id="cb2-18"><a href="#cb2-18" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-19"><a href="#cb2-19" aria-hidden="true" tabindex="-1"></a>    <span class="co"># </span><span class="al">TODO</span><span class="co"> 2: required Prefill and Decode GPUs at target_peak_util</span></span>
+<span id="cb2-20"><a href="#cb2-20" aria-hidden="true" tabindex="-1"></a>    p_gpus <span class="op">=</span> math.ceil(______)</span>
+<span id="cb2-21"><a href="#cb2-21" aria-hidden="true" tabindex="-1"></a>    d_gpus <span class="op">=</span> math.ceil(______)</span>
+<span id="cb2-22"><a href="#cb2-22" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-23"><a href="#cb2-23" aria-hidden="true" tabindex="-1"></a>    <span class="co"># Unit economics at average traffic (avg_to_peak_ratio * peak)</span></span>
+<span id="cb2-24"><a href="#cb2-24" aria-hidden="true" tabindex="-1"></a>    avg_gross_in_tok_hr <span class="op">=</span> peak_rps <span class="op">*</span> avg_prompt_len <span class="op">*</span> avg_to_peak_ratio <span class="op">*</span> <span class="fl">3600.0</span></span>
+<span id="cb2-25"><a href="#cb2-25" aria-hidden="true" tabindex="-1"></a>    avg_out_tok_hr <span class="op">=</span> peak_rps <span class="op">*</span> avg_output_len <span class="op">*</span> avg_to_peak_ratio <span class="op">*</span> <span class="fl">3600.0</span></span>
+<span id="cb2-26"><a href="#cb2-26" aria-hidden="true" tabindex="-1"></a>    <span class="co"># </span><span class="al">TODO</span><span class="co"> 3: cost per 1M gross input tokens and per 1M output tokens</span></span>
+<span id="cb2-27"><a href="#cb2-27" aria-hidden="true" tabindex="-1"></a>    usd_per_1m_in <span class="op">=</span> ______</span>
+<span id="cb2-28"><a href="#cb2-28" aria-hidden="true" tabindex="-1"></a>    usd_per_1m_out <span class="op">=</span> ______</span>
+<span id="cb2-29"><a href="#cb2-29" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> {</span>
+<span id="cb2-30"><a href="#cb2-30" aria-hidden="true" tabindex="-1"></a>        <span class="st">"prefill_gpus"</span>: p_gpus, <span class="st">"decode_gpus"</span>: d_gpus,</span>
+<span id="cb2-31"><a href="#cb2-31" aria-hidden="true" tabindex="-1"></a>        <span class="st">"pd_ratio"</span>: p_gpus <span class="op">/</span> d_gpus,</span>
+<span id="cb2-32"><a href="#cb2-32" aria-hidden="true" tabindex="-1"></a>        <span class="st">"usd_per_1m_input"</span>: usd_per_1m_in, <span class="st">"usd_per_1m_output"</span>: usd_per_1m_out,</span>
+<span id="cb2-33"><a href="#cb2-33" aria-hidden="true" tabindex="-1"></a>    }</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="callout callout-style-default callout-tip callout-titled" title="Reference Solution &amp; Runnable Verification">
+<div class="callout-header d-flex align-content-center collapsed" data-bs-toggle="collapse" data-bs-target=".callout-2-contents" aria-controls="callout-2" aria-expanded="false" aria-label="Toggle callout">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">Tip</span>Reference Solution &amp; Runnable Verification
+</div>
+<div class="callout-btn-toggle d-inline-block border-0 py-1 ps-1 pe-0 float-end"><i class="callout-toggle"></i></div>
+</div>
+<div id="callout-2" class="callout-2-contents callout-collapse collapse">
+<div class="callout-body-container callout-body">
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> math</span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> size_inference_fleet(</span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>    peak_rpm: <span class="bu">float</span>,</span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>    avg_prompt_len: <span class="bu">int</span>,</span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>    avg_output_len: <span class="bu">int</span>,</span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>    prefix_hit_rate: <span class="bu">float</span>,</span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a>    prefill_tps_per_gpu: <span class="bu">float</span>,</span>
+<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a>    decode_tps_per_gpu: <span class="bu">float</span>,</span>
+<span id="cb3-10"><a href="#cb3-10" aria-hidden="true" tabindex="-1"></a>    usd_per_gpu_hr: <span class="bu">float</span>,</span>
+<span id="cb3-11"><a href="#cb3-11" aria-hidden="true" tabindex="-1"></a>    target_peak_util: <span class="bu">float</span> <span class="op">=</span> <span class="fl">0.75</span>,</span>
+<span id="cb3-12"><a href="#cb3-12" aria-hidden="true" tabindex="-1"></a>    avg_to_peak_ratio: <span class="bu">float</span> <span class="op">=</span> <span class="fl">0.50</span>,</span>
+<span id="cb3-13"><a href="#cb3-13" aria-hidden="true" tabindex="-1"></a>) <span class="op">-&gt;</span> <span class="bu">dict</span>:</span>
+<span id="cb3-14"><a href="#cb3-14" aria-hidden="true" tabindex="-1"></a>    peak_rps <span class="op">=</span> peak_rpm <span class="op">/</span> <span class="fl">60.0</span></span>
+<span id="cb3-15"><a href="#cb3-15" aria-hidden="true" tabindex="-1"></a>    eff_prefill_tps <span class="op">=</span> peak_rps <span class="op">*</span> avg_prompt_len <span class="op">*</span> (<span class="fl">1.0</span> <span class="op">-</span> prefix_hit_rate)</span>
+<span id="cb3-16"><a href="#cb3-16" aria-hidden="true" tabindex="-1"></a>    peak_decode_tps <span class="op">=</span> peak_rps <span class="op">*</span> avg_output_len</span>
+<span id="cb3-17"><a href="#cb3-17" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-18"><a href="#cb3-18" aria-hidden="true" tabindex="-1"></a>    p_gpus <span class="op">=</span> math.ceil(eff_prefill_tps <span class="op">/</span> (prefill_tps_per_gpu <span class="op">*</span> target_peak_util))</span>
+<span id="cb3-19"><a href="#cb3-19" aria-hidden="true" tabindex="-1"></a>    d_gpus <span class="op">=</span> math.ceil(peak_decode_tps <span class="op">/</span> (decode_tps_per_gpu <span class="op">*</span> target_peak_util))</span>
+<span id="cb3-20"><a href="#cb3-20" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-21"><a href="#cb3-21" aria-hidden="true" tabindex="-1"></a>    avg_gross_in_tok_hr <span class="op">=</span> peak_rps <span class="op">*</span> avg_prompt_len <span class="op">*</span> avg_to_peak_ratio <span class="op">*</span> <span class="fl">3600.0</span></span>
+<span id="cb3-22"><a href="#cb3-22" aria-hidden="true" tabindex="-1"></a>    avg_out_tok_hr <span class="op">=</span> peak_rps <span class="op">*</span> avg_output_len <span class="op">*</span> avg_to_peak_ratio <span class="op">*</span> <span class="fl">3600.0</span></span>
+<span id="cb3-23"><a href="#cb3-23" aria-hidden="true" tabindex="-1"></a>    usd_per_1m_in <span class="op">=</span> (p_gpus <span class="op">*</span> usd_per_gpu_hr) <span class="op">/</span> (avg_gross_in_tok_hr <span class="op">/</span> <span class="fl">1e6</span>)</span>
+<span id="cb3-24"><a href="#cb3-24" aria-hidden="true" tabindex="-1"></a>    usd_per_1m_out <span class="op">=</span> (d_gpus <span class="op">*</span> usd_per_gpu_hr) <span class="op">/</span> (avg_out_tok_hr <span class="op">/</span> <span class="fl">1e6</span>)</span>
+<span id="cb3-25"><a href="#cb3-25" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> {</span>
+<span id="cb3-26"><a href="#cb3-26" aria-hidden="true" tabindex="-1"></a>        <span class="st">"prefill_gpus"</span>: p_gpus, <span class="st">"decode_gpus"</span>: d_gpus,</span>
+<span id="cb3-27"><a href="#cb3-27" aria-hidden="true" tabindex="-1"></a>        <span class="st">"pd_ratio"</span>: p_gpus <span class="op">/</span> d_gpus,</span>
+<span id="cb3-28"><a href="#cb3-28" aria-hidden="true" tabindex="-1"></a>        <span class="st">"usd_per_1m_input"</span>: usd_per_1m_in, <span class="st">"usd_per_1m_output"</span>: usd_per_1m_out,</span>
+<span id="cb3-29"><a href="#cb3-29" aria-hidden="true" tabindex="-1"></a>    }</span>
+<span id="cb3-30"><a href="#cb3-30" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-31"><a href="#cb3-31" aria-hidden="true" tabindex="-1"></a><span class="co"># Verification: compare H200 vs HGX B200 at 200k RPM peak (100k RPM average)</span></span>
+<span id="cb3-32"><a href="#cb3-32" aria-hidden="true" tabindex="-1"></a>h200 <span class="op">=</span> size_inference_fleet(<span class="dv">200_000</span>, <span class="dv">2048</span>, <span class="dv">512</span>, <span class="fl">0.5</span>, <span class="fl">6422.0</span>, <span class="fl">3419.0</span>, <span class="fl">3.50</span>)</span>
+<span id="cb3-33"><a href="#cb3-33" aria-hidden="true" tabindex="-1"></a>b200 <span class="op">=</span> size_inference_fleet(<span class="dv">200_000</span>, <span class="dv">2048</span>, <span class="dv">512</span>, <span class="fl">0.5</span>, <span class="fl">14610.0</span>, <span class="fl">12320.0</span>, <span class="fl">5.50</span>)</span>
+<span id="cb3-34"><a href="#cb3-34" aria-hidden="true" tabindex="-1"></a><span class="cf">assert</span> h200[<span class="st">"prefill_gpus"</span>] <span class="op">==</span> <span class="dv">709</span> <span class="kw">and</span> h200[<span class="st">"decode_gpus"</span>] <span class="op">==</span> <span class="dv">666</span></span>
+<span id="cb3-35"><a href="#cb3-35" aria-hidden="true" tabindex="-1"></a><span class="cf">assert</span> b200[<span class="st">"prefill_gpus"</span>] <span class="op">==</span> <span class="dv">312</span> <span class="kw">and</span> b200[<span class="st">"decode_gpus"</span>] <span class="op">==</span> <span class="dv">185</span></span>
+<span id="cb3-36"><a href="#cb3-36" aria-hidden="true" tabindex="-1"></a><span class="cf">assert</span> b200[<span class="st">"usd_per_1m_output"</span>] <span class="op">&lt;</span> <span class="fl">0.5</span> <span class="op">*</span> h200[<span class="st">"usd_per_1m_output"</span>]</span>
+<span id="cb3-37"><a href="#cb3-37" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"Inference fleet sizing and unit economics checks passed."</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+</div>
+</div>
+<hr>
+</section>
+<section id="three-worked-staff-level-interview-qas-with-pass-rubrics" class="level2">
+<h2 class="anchored" data-anchor-id="three-worked-staff-level-interview-qas-with-pass-rubrics">6. Three Worked Staff-Level Interview Q&amp;As (With Pass Rubrics)</h2>
+<div class="callout callout-style-default callout-tip callout-titled" title="Q1: Why does B200 cut Decode cost per million output tokens by over 50% compared to H200 despite costing 57% more per GPU-hour?">
+<div class="callout-header d-flex align-content-center collapsed" data-bs-toggle="collapse" data-bs-target=".callout-3-contents" aria-controls="callout-3" aria-expanded="false" aria-label="Toggle callout">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">Tip</span>Q1: Why does B200 cut Decode cost per million output tokens by over 50% compared to H200 despite costing 57% more per GPU-hour?
+</div>
+<div class="callout-btn-toggle d-inline-block border-0 py-1 ps-1 pe-0 float-end"><i class="callout-toggle"></i></div>
+</div>
+<div id="callout-3" class="callout-3-contents callout-collapse collapse">
+<div class="callout-body-container callout-body">
+<p><strong>Worked Derivation:</strong></p>
+<p>Under a strict <strong>25 ms TPOT SLO</strong> serving 70B FP8 weights (70 GB):</p>
+<ul>
+<li>On <strong>H200</strong> (3.84 TB/s effective HBM BW), reading the 70 GB weights alone consumes <strong>18.2 ms</strong> out of the 25 ms budget, leaving only <strong>6.8 ms</strong> (≈26 GB) of bandwidth for reading active KV caches—capping concurrency around <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>B</mi><mo>≈</mo><mn>80</mn></mrow><annotation encoding="application/x-tex">B \approx 80</annotation></semantics></math> (~3,419 tok/s/GPU).</li>
+<li>On <strong>B200</strong> (6.40 TB/s effective HBM BW), reading the exact same 70 GB weights takes only <strong>10.9 ms</strong>, leaving <strong>14.1 ms</strong> (≈90 GB) of bandwidth headroom for KV reads—unlocking <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>B</mi><mo>≈</mo><mn>260</mn></mrow><annotation encoding="application/x-tex">B \approx 260</annotation></semantics></math> (~12,320 tok/s/GPU, <strong>3.6× higher throughput</strong>).</li>
+<li>Because weight-read time is a <strong>fixed tax</strong> subtracted from the TPOT budget, increasing HBM bandwidth produces a <strong>super-linear</strong> jump in SLO-compliant batch size and output throughput—more than offsetting B200’s 1.57× rental premium.</li>
+</ul>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Level</th>
+<th>Pass Rubric</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>L4</strong></td>
+<td>Notes B200 has higher HBM bandwidth (8.0 vs.&nbsp;4.8 TB/s) and more memory (180 vs.&nbsp;141 GB).</td>
+</tr>
+<tr class="even">
+<td><strong>L5</strong></td>
+<td>Computes weight-read floor time (18.2 ms vs.&nbsp;10.9 ms) and shows B200 fits a much larger batch under 25 ms TPOT.</td>
+</tr>
+<tr class="odd">
+<td><strong>L6+ (Staff)</strong></td>
+<td>Proves the <strong>super-linear</strong> SLO headroom effect (<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mtext mathvariant="normal">KV BW budget</mtext><mo>=</mo><mtext mathvariant="normal">BW</mtext><mo>⋅</mo><mtext mathvariant="normal">TPOT</mtext><mo>−</mo><msub><mi>W</mi><mtext mathvariant="normal">model</mtext></msub></mrow><annotation encoding="application/x-tex">\text{KV BW budget} = \text{BW} \cdot \text{TPOT} - W_{\text{model}}</annotation></semantics></math>) and checks that <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>B</mi><mo>=</mo><mn>260</mn></mrow><annotation encoding="application/x-tex">B=260</annotation></semantics></math> stays just below B200’s 562.5 F/B FP8 ridge point.</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+</div>
+<div class="callout callout-style-default callout-tip callout-titled" title="Q2: Your prompt-length distribution suddenly shifts from 2k input / 512 output (chat) to 32k input / 128 output (long-context RAG). What breaks in your static PD fleet, and how do you make the cluster self-adapting?">
+<div class="callout-header d-flex align-content-center collapsed" data-bs-toggle="collapse" data-bs-target=".callout-4-contents" aria-controls="callout-4" aria-expanded="false" aria-label="Toggle callout">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">Tip</span>Q2: Your prompt-length distribution suddenly shifts from 2k input / 512 output (chat) to 32k input / 128 output (long-context RAG). What breaks in your static PD fleet, and how do you make the cluster self-adapting?
+</div>
+<div class="callout-btn-toggle d-inline-block border-0 py-1 ps-1 pe-0 float-end"><i class="callout-toggle"></i></div>
+</div>
+<div id="callout-4" class="callout-4-contents callout-collapse collapse">
+<div class="callout-body-container callout-body">
+<p><strong>Worked Derivation:</strong></p>
+<ol type="1">
+<li><strong>What breaks</strong>: Input-to-output ratio jumps from 4:1 to <strong>256:1</strong>. Prefill demand explodes ~16× while Decode output token rate drops 4×—the static Prefill pool saturates (TTFT breaches 300 ms → multi-second queues) while Decode GPUs sit 70%+ idle! Meanwhile, 32k prompts inflate per-request KV to <strong>5.0 GB</strong> (FP8), stressing RDMA transfer bandwidth and single-GPU KV capacity.</li>
+<li><strong>Self-adapting architecture</strong>:
+<ul>
+<li><strong>Elastic Role Switching (Warm Pool Rebalancing)</strong>: Because Prefill and Decode replicas load the <strong>exact same 70B FP8 base weights</strong>, run a unified serving binary (SGLang / vLLM PD-disagg) where an orchestrator dynamically reclassifies idle Decode nodes into Prefill nodes within seconds—zero weight reload!</li>
+<li><strong>L2/L3 Distributed Prefix Pool (Mooncake / LMCache)</strong>: Cache shared 32k RAG documents in pooled cluster DRAM so repeated queries skip Prefill entirely.</li>
+<li><strong>Context Parallelism / Chunked Prefill</strong>: Enable CP or larger TP on long-context Prefill replicas to bound 32k TTFT, and switch short-prompt overflow onto colocated fallback if RDMA saturates.</li>
+</ul></li>
+</ol>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Level</th>
+<th>Pass Rubric</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>L4</strong></td>
+<td>Identifies Prefill overload and Decode under-utilization, suggesting autoscaling Prefill nodes.</td>
+</tr>
+<tr class="even">
+<td><strong>L5</strong></td>
+<td>Quantifies the P:D ratio shift and notes 32k KV cache explosion (5 GB/req in FP8).</td>
+</tr>
+<tr class="odd">
+<td><strong>L6+ (Staff)</strong></td>
+<td>Designs zero-reload elastic P↔︎D role switching on identical weight replicas, pairs it with L3 distributed KV caching (Mooncake/LMCache), and protects RDMA staging buffers with admission backpressure.</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+</div>
+<div class="callout callout-style-default callout-tip callout-titled" title="Q3: How do you prevent a single enterprise tenant with a 10k-token hot system prompt from starving other tenants on a prefix-aware routed Multi-LoRA cluster?">
+<div class="callout-header d-flex align-content-center collapsed" data-bs-toggle="collapse" data-bs-target=".callout-5-contents" aria-controls="callout-5" aria-expanded="false" aria-label="Toggle callout">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">Tip</span>Q3: How do you prevent a single enterprise tenant with a 10k-token hot system prompt from starving other tenants on a prefix-aware routed Multi-LoRA cluster?
+</div>
+<div class="callout-btn-toggle d-inline-block border-0 py-1 ps-1 pe-0 float-end"><i class="callout-toggle"></i></div>
+</div>
+<div id="callout-5" class="callout-5-contents callout-collapse collapse">
+<div class="callout-body-container callout-body">
+<p><strong>Worked Derivation:</strong></p>
+<ol type="1">
+<li><strong>Bounded-Load Prefix Replication</strong>: Never pin a hot prefix strictly to 1 worker. When a prefix’s arrival rate exceeds a single worker’s token budget (or queue depth exceeds threshold), the router dynamically expands its consistent-hash target set from 1 worker to <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>k</mi><annotation encoding="application/x-tex">k</annotation></semantics></math> replicas (replicating the prefix KV across <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>k</mi><annotation encoding="application/x-tex">k</annotation></semantics></math> nodes) using the hybrid score <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>S</mi><mo stretchy="false" form="prefix">(</mo><mi>w</mi><mo stretchy="false" form="postfix">)</mo><mo>=</mo><msub><mi>w</mi><mtext mathvariant="normal">hit</mtext></msub><mo>⋅</mo><mtext mathvariant="normal">matched</mtext><mo>−</mo><msub><mi>w</mi><mtext mathvariant="normal">load</mtext></msub><mo>⋅</mo><mtext mathvariant="normal">queued</mtext></mrow><annotation encoding="application/x-tex">S(w) = w_{\text{hit}} \cdot \text{matched} - w_{\text{load}} \cdot \text{queued}</annotation></semantics></math>.</li>
+<li><strong>Per-Tenant Fair Queuing &amp; Isolation</strong>: Enforce per-tenant token-rate quotas (DRR / weighted fair queuing) at the admission gate so one tenant cannot consume all global <code>token_budget</code> slots or evict other tenants’ warm LoRA adapters/KV pages from the paged pool.</li>
+<li><strong>Strict <code>extra_key</code> Namespacing</strong>: Key every Radix Tree entry by <code>(tenant_id, lora_adapter_id, token_ids)</code>—preventing both wrong-adapter KV corruption and cross-tenant TTFT timing side-channel leaks.</li>
+</ol>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Level</th>
+<th>Pass Rubric</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>L4</strong></td>
+<td>Mentions rate limiting and load balancing across multiple replicas.</td>
+</tr>
+<tr class="even">
+<td><strong>L5</strong></td>
+<td>Combines cache affinity with queue-depth scoring and explains per-tenant <code>extra_key</code> isolation.</td>
+</tr>
+<tr class="odd">
+<td><strong>L6+ (Staff)</strong></td>
+<td>Designs dynamic hot-prefix fan-out (<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1</mn><mo>→</mo><mi>k</mi></mrow><annotation encoding="application/x-tex">1 \to k</annotation></semantics></math> replicas), weighted fair queuing for token budgets + paged LoRA cache protection, and mitigates cross-tenant TTFT side channels.</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+</div>
+<hr>
+</section>
+<section id="continue-learning" class="level2">
+<h2 class="anchored" data-anchor-id="continue-learning">Continue Learning</h2>
+<ul>
+<li>Deep-dive the serving engine internals behind this cluster: <a href="../en/inference-vllm-sglang.html">LLM Inference Engines: vLLM V1 &amp; SGLang</a>.</li>
+<li>Compare against training cluster design: <a href="../en/system-design-moe.html">System Design Case 1: 10,000-GPU MoE Pretraining Cluster</a>.</li>
+<li>Model your own workloads interactively: <a href="../tools/memory-calculator.html">LLM Memory Calculator</a> and <a href="../tools/gpu-compare.html">GPU &amp; Interconnect Comparator</a>.</li>
+</ul>
+
+
+</section>
+
+</main> <!-- /main -->
+<style>
+/* ==========================================================================
+   HPC & AI Infra Interview VIP Paywall & Unlock System
+   Design System Matching Anthropic / Linear Aesthetics
+   ========================================================================== */
+
+/* 1. VIP Top Status Bar */
+.vip-top-banner {
+  margin: 2.8rem 0 1.5rem 0;
+  padding: 1rem 1.25rem;
+  border-radius: var(--card-radius, 12px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  box-shadow: 0 4px 20px -2px rgba(217, 119, 6, 0.12);
+}
+
+.vip-top-banner.locked {
+  background: linear-gradient(135deg, rgba(254, 243, 199, 0.6) 0%, rgba(253, 230, 138, 0.4) 100%);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+body.quarto-dark .vip-top-banner.locked {
+  background: linear-gradient(135deg, rgba(120, 53, 15, 0.25) 0%, rgba(180, 83, 9, 0.15) 100%);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+}
+
+.vip-top-banner.unlocked {
+  background: linear-gradient(135deg, rgba(220, 252, 231, 0.7) 0%, rgba(187, 247, 208, 0.4) 100%);
+  border: 1px solid rgba(34, 197, 94, 0.4);
+  box-shadow: 0 4px 20px -2px rgba(34, 197, 94, 0.12);
+}
+
+body.quarto-dark .vip-top-banner.unlocked {
+  background: linear-gradient(135deg, rgba(20, 83, 45, 0.3) 0%, rgba(22, 101, 52, 0.2) 100%);
+  border: 1px solid rgba(34, 197, 94, 0.3);
+}
+
+.vip-banner-left {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+}
+
+.vip-banner-icon {
+  font-size: 1.5rem;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vip-banner-text {
+  display: flex;
+  flex-direction: column;
+}
+
+.vip-banner-title {
+  font-weight: 700;
+  font-size: 0.98rem;
+  color: var(--text-strong, #0f172a);
+}
+
+.vip-banner-desc {
+  font-size: 0.82rem;
+  color: var(--text-muted, #64748b);
+  margin-top: 0.15rem;
+}
+
+.vip-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+/* 2. VIP Action Buttons */
+.vip-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  padding: 0.45rem 0.95rem;
+  border-radius: 8px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-decoration: none !important;
+  cursor: pointer;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  border: none;
+  white-space: nowrap;
+}
+
+.vip-btn-primary {
+  background: linear-gradient(135deg, #d97706 0%, #b45309 100%);
+  color: #ffffff !important;
+  box-shadow: 0 2px 8px rgba(217, 119, 6, 0.3);
+}
+
+.vip-btn-primary:hover {
+  background: linear-gradient(135deg, #b45309 0%, #92400e 100%);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(217, 119, 6, 0.4);
+}
+
+.vip-btn-outline {
+  background: rgba(255, 255, 255, 0.8);
+  color: #b45309 !important;
+  border: 1px solid rgba(217, 119, 6, 0.4);
+}
+
+body.quarto-dark .vip-btn-outline {
+  background: rgba(30, 41, 59, 0.8);
+  color: #fbbf24 !important;
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
+.vip-btn-outline:hover {
+  background: rgba(254, 243, 199, 0.9);
+  transform: translateY(-1px);
+}
+
+body.quarto-dark .vip-btn-outline:hover {
+  background: rgba(45, 55, 72, 0.9);
+}
+
+.vip-btn-success {
+  background: #16a34a;
+  color: #ffffff !important;
+}
+
+.vip-btn-success:hover {
+  background: #15803d;
+}
+
+/* 3. Inline Locked Card */
+.vip-locked-container {
+  margin: 1.25rem 0;
+  position: relative;
+}
+
+.vip-lock-card {
+  padding: 1.25rem 1.5rem;
+  border-radius: var(--card-radius, 12px);
+  background: linear-gradient(145deg, rgba(254, 252, 232, 0.7) 0%, rgba(254, 243, 199, 0.4) 100%);
+  border: 1px dashed rgba(217, 119, 6, 0.45);
+  box-shadow: var(--shadow-sm, 0 1px 3px rgba(0,0,0,0.04));
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  transition: all 0.3s ease;
+}
+
+body.quarto-dark .vip-lock-card {
+  background: linear-gradient(145deg, rgba(26, 32, 44, 0.8) 0%, rgba(45, 55, 72, 0.4) 100%);
+  border-color: rgba(245, 158, 11, 0.3);
+}
+
+.vip-lock-card-header {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-weight: 700;
+  font-size: 0.96rem;
+  color: #b45309;
+}
+
+body.quarto-dark .vip-lock-card-header {
+  color: #fbbf24;
+}
+
+.vip-lock-card-desc {
+  font-size: 0.86rem;
+  color: var(--text-muted, #64748b);
+  line-height: 1.5;
+  margin: 0;
+}
+
+.vip-lock-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  margin-top: 0.25rem;
+}
+
+/* Free preview figure kept outside the lock */
+.vip-free-preview {
+  margin: 1.25rem 0 0.75rem;
+  padding: 12px 14px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-light, #e2e8f0);
+  background: var(--bg-surface, #ffffff);
+}
+.vip-free-preview-label {
+  margin: 0 0 8px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--text-muted, #64748b);
+}
+body.quarto-dark .vip-free-preview {
+  background: var(--bg-surface, #1e293b);
+  border-color: var(--border-light, #334155);
+}
+
+/* Decrypted content fade in */
+.vip-decrypted-content {
+  animation: vipFadeIn 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes vipFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* 4. VIP Activation Modal */
+.vip-modal-backdrop {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(15, 23, 42, 0.65);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 999999;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease;
+  padding: 1rem;
+}
+
+.vip-modal-backdrop.active {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.vip-modal {
+  background: var(--bg-surface, #ffffff);
+  border-radius: 16px;
+  width: 100%;
+  max-width: 480px;
+  padding: 1.75rem;
+  box-shadow: 0 20px 40px -8px rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--border-light, rgba(15, 23, 42, 0.1));
+  position: relative;
+  transform: scale(0.95);
+  transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.vip-modal-backdrop.active .vip-modal {
+  transform: scale(1);
+}
+
+.vip-modal-close {
+  position: absolute;
+  top: 1rem;
+  right: 1.25rem;
+  background: none;
+  border: none;
+  font-size: 1.4rem;
+  cursor: pointer;
+  color: var(--text-muted, #64748b);
+  transition: color 0.2s;
+  line-height: 1;
+}
+
+.vip-modal-close:hover {
+  color: var(--text-strong, #0f172a);
+}
+
+.vip-modal-header {
+  margin-bottom: 1.25rem;
+}
+
+.vip-modal-title {
+  font-size: 1.25rem;
+  font-weight: 800;
+  color: var(--text-strong, #0f172a);
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.vip-modal-subtitle {
+  font-size: 0.85rem;
+  color: var(--text-muted, #64748b);
+  margin-top: 0.35rem;
+}
+
+.vip-input-group {
+  margin-bottom: 1.25rem;
+}
+
+.vip-input-label {
+  display: block;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-main, #1e293b);
+  margin-bottom: 0.4rem;
+}
+
+.vip-input {
+  width: 100%;
+  padding: 0.75rem 0.95rem;
+  font-family: var(--font-mono, monospace);
+  font-size: 0.95rem;
+  border-radius: 8px;
+  border: 1.5px solid var(--border-light, #cbd5e1);
+  background: var(--bg-main, #fafaf7);
+  color: var(--text-strong, #0f172a);
+  transition: border-color 0.2s, box-shadow 0.2s;
+  outline: none;
+}
+
+.vip-input:focus {
+  border-color: #d97706;
+  box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.2);
+}
+
+.vip-modal-alert {
+  padding: 0.65rem 0.85rem;
+  border-radius: 8px;
+  font-size: 0.82rem;
+  margin-bottom: 1rem;
+  display: none;
+}
+
+.vip-modal-alert.error {
+  display: block;
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  color: #dc2626;
+}
+
+.vip-modal-alert.success {
+  display: block;
+  background: rgba(34, 197, 94, 0.1);
+  border: 1px solid rgba(34, 197, 94, 0.3);
+  color: #16a34a;
+}
+
+.vip-modal-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.vip-modal-footer-hint {
+  font-size: 0.8rem;
+  color: var(--text-muted, #64748b);
+  text-align: center;
+  border-top: 1px solid var(--border-light, #e2e8f0);
+  padding-top: 0.85rem;
+  margin-top: 0.25rem;
+}
+
+.vip-modal-footer-hint a {
+  color: #d97706;
+  text-decoration: underline;
+  font-weight: 600;
+}
+
+/* Toast message */
+.vip-toast {
+  position: fixed;
+  bottom: 2rem;
+  right: 2rem;
+  background: #0f172a;
+  color: #ffffff;
+  padding: 0.85rem 1.25rem;
+  border-radius: 10px;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.25);
+  font-size: 0.88rem;
+  z-index: 1000000;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  opacity: 0;
+  transform: translateY(20px);
+  transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  pointer-events: none;
+}
+
+.vip-toast.show {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* Module-Level Full Lock Card */
+.vip-module-lock-card {
+  padding: 2.25rem 2rem;
+  text-align: center;
+  background: linear-gradient(145deg, rgba(254, 252, 232, 0.9) 0%, rgba(254, 243, 199, 0.6) 100%);
+  border: 1.5px solid rgba(217, 119, 6, 0.4);
+  border-radius: 16px;
+  box-shadow: 0 10px 30px -4px rgba(217, 119, 6, 0.15);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.25rem;
+  margin: 1.5rem 0 2.5rem 0;
+}
+
+body.quarto-dark .vip-module-lock-card {
+  background: linear-gradient(145deg, rgba(26, 32, 44, 0.95) 0%, rgba(30, 41, 59, 0.8) 100%);
+  border-color: rgba(245, 158, 11, 0.35);
+  box-shadow: 0 10px 30px -4px rgba(0, 0, 0, 0.4);
+}
+
+.vip-lock-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.35rem 0.85rem;
+  border-radius: 9999px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  background: rgba(217, 119, 6, 0.15);
+  color: #b45309;
+  border: 1px solid rgba(217, 119, 6, 0.3);
+}
+
+body.quarto-dark .vip-lock-badge {
+  background: rgba(245, 158, 11, 0.15);
+  color: #fbbf24;
+  border-color: rgba(245, 158, 11, 0.3);
+}
+
+.vip-module-lock-title {
+  font-size: 1.35rem;
+  font-weight: 800;
+  color: var(--text-strong, #0f172a);
+  margin: 0;
+  line-height: 1.35;
+}
+
+.vip-module-lock-desc {
+  max-width: 620px;
+  font-size: 0.92rem;
+  line-height: 1.65;
+  color: var(--text-muted, #64748b);
+  margin: 0;
+}
+
+.vip-module-features {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.75rem;
+  width: 100%;
+  max-width: 580px;
+  margin: 0.5rem 0;
+  text-align: left;
+}
+
+.vip-feat-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-main, #1e293b);
+  padding: 0.45rem 0.75rem;
+  background: rgba(255, 255, 255, 0.7);
+  border-radius: 8px;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+}
+
+body.quarto-dark .vip-feat-item {
+  background: rgba(15, 23, 42, 0.6);
+  color: #e2e8f0;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.vip-btn-lg {
+  padding: 0.75rem 1.4rem;
+  font-size: 0.96rem;
+  border-radius: 10px;
+}
+/* Dynamic Question Navigation Index */
+.vip-dynamic-toc {
+  background: var(--bg-surface, #ffffff);
+  border: 1px solid var(--border-light, rgba(15, 23, 42, 0.1));
+  border-radius: 12px;
+  padding: 1.25rem 1.5rem;
+  margin-bottom: 2rem;
+  box-shadow: 0 4px 15px -2px rgba(15, 23, 42, 0.05);
+}
+.vip-toc-title {
+  font-weight: 700;
+  font-size: 0.98rem;
+  color: var(--text-strong, #0f172a);
+  margin-bottom: 0.85rem;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.vip-toc-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 0.5rem 1rem;
+  max-height: 380px;
+  overflow-y: auto;
+  padding-right: 0.5rem;
+}
+.vip-toc-item {
+  font-size: 0.84rem;
+  color: var(--text-main, #334155);
+  text-decoration: none !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0.3rem 0.5rem;
+  border-radius: 6px;
+  transition: all 0.2s;
+}
+.vip-toc-item:hover {
+  background: rgba(37, 99, 235, 0.08);
+  color: #2563eb;
+}
+body.quarto-dark .vip-dynamic-toc {
+  background: #161b22;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+body.quarto-dark .vip-toc-item {
+  color: #cbd5e1;
+}
+body.quarto-dark .vip-toc-item:hover {
+  background: rgba(56, 189, 248, 0.12);
+  color: #38bdf8;
+}
+
+/* ==========================================================================
+   Lesson Footer Minimalist Resource Strip (Low Visual Footprint)
+   ========================================================================== */
+.lesson-footer-recommend {
+  margin: 2.2rem 0 1.2rem 0 !important;
+  padding: 0.85rem 1.15rem !important;
+  border-radius: 10px !important;
+  background: #fbfbf9 !important;
+  border: 1px solid rgba(15, 23, 42, 0.07) !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.02) !important;
+  font-size: 0.86rem !important;
+  line-height: 1.5 !important;
+}
+
+body.quarto-dark .lesson-footer-recommend {
+  background: #151b22 !important;
+  border-color: rgba(255, 255, 255, 0.07) !important;
+  box-shadow: none !important;
+}
+
+.rec-row {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  flex-wrap: wrap !important;
+  gap: 0.85rem 1.25rem !important;
+}
+
+.rec-item {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 0.55rem !important;
+  flex-wrap: wrap !important;
+  color: #475569 !important;
+}
+
+body.quarto-dark .rec-item {
+  color: #94a3b8 !important;
+}
+
+.rec-tag {
+  font-size: 0.75rem !important;
+  font-weight: 700 !important;
+  padding: 0.15rem 0.5rem !important;
+  border-radius: 5px !important;
+  letter-spacing: 0.02em !important;
+  white-space: nowrap !important;
+}
+
+.rec-tag-interview {
+  background: #fdf5f2 !important;
+  color: #cc6644 !important;
+  border: 1px solid rgba(204, 102, 68, 0.25) !important;
+}
+
+body.quarto-dark .rec-tag-interview {
+  background: rgba(217, 119, 87, 0.15) !important;
+  color: #f09a7d !important;
+  border-color: rgba(217, 119, 87, 0.3) !important;
+}
+
+.rec-tag-tools {
+  background: #f0f7ff !important;
+  color: #2563eb !important;
+  border: 1px solid rgba(37, 99, 235, 0.2) !important;
+}
+
+body.quarto-dark .rec-tag-tools {
+  background: rgba(56, 189, 248, 0.12) !important;
+  color: #38bdf8 !important;
+  border-color: rgba(56, 189, 248, 0.25) !important;
+}
+
+.rec-desc {
+  color: #334155 !important;
+  font-weight: 500 !important;
+}
+
+body.quarto-dark .rec-desc {
+  color: #cbd5e1 !important;
+}
+
+.rec-link {
+  color: #2563eb !important;
+  font-weight: 600 !important;
+  text-decoration: none !important;
+  transition: all 0.15s ease !important;
+  white-space: nowrap !important;
+}
+
+.rec-link:hover {
+  color: #1d4ed8 !important;
+  text-decoration: underline !important;
+  text-underline-offset: 3px !important;
+}
+
+body.quarto-dark .rec-link {
+  color: #38bdf8 !important;
+}
+
+body.quarto-dark .rec-link:hover {
+  color: #7dd3fc !important;
+}
+
+.rec-link-highlight {
+  color: #cc6644 !important;
+  font-weight: 650 !important;
+}
+
+.rec-link-highlight:hover {
+  color: #b35536 !important;
+}
+
+body.quarto-dark .rec-link-highlight {
+  color: #f09a7d !important;
+}
+
+.rec-sep {
+  color: #cbd5e1 !important;
+  margin: 0 0.15rem !important;
+}
+
+body.quarto-dark .rec-sep {
+  color: #475569 !important;
+}
+</style>
+<script>
+/**
+ * HPC & AI Infra Interview VIP Client Decryption & Unlock Engine
+ *
+ * Per-buyer envelope scheme (see scripts/VIP_PAYWALL.md):
+ *   - All paid content is AES-256-GCM encrypted under a single random content
+ *     key CK. CK itself is never shipped in plaintext.
+ *   - A license manifest (assets/vip-licenses.json) carries, per buyer, an
+ *     "envelope" = AES-GCM wrap of CK under a PBKDF2 key derived from that
+ *     buyer's card. To unlock: normalize the card, derive the wrap key with the
+ *     manifest KDF params, try each envelope until one unwraps to CK, then
+ *     decrypt the page containers with CK.
+ *   - Revoking a leaked card = dropping its envelope on the next build. Other
+ *     buyers are unaffected.
+ * Uses only WebCrypto primitives shared with Node: SHA-256, PBKDF2, AES-GCM.
+ */
+(function() {
+  'use strict';
+
+  const STORAGE_KEY = 'hpc_vip_license';
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+
+  // Helper: Base64 to Uint8Array
+  function base64ToBytes(base64) {
+    const binString = atob(base64);
+    const bytes = new Uint8Array(binString.length);
+    for (let i = 0; i < binString.length; i++) {
+      bytes[i] = binString.charCodeAt(i);
+    }
+    return bytes;
+  }
+
+  // Normalize a buyer card identically to the Node side (vip_crypto.mjs).
+  function normalizeCard(card) {
+    return String(card).trim().toUpperCase();
+  }
+
+  // Resolve the license manifest URL robustly from ANY page depth.
+  // The site is served under the GitHub Pages project prefix
+  // https://hsthanb4.github.io/hpclearning/ , so the manifest always lives at
+  // <site-root>assets/vip-licenses.json where <site-root> is the pathname
+  // prefix up to and including '/hpclearning/'. We derive the root from
+  // location.pathname (never a hardcoded origin) so it works identically on
+  // the live host and on local/other-host previews (where we fall back to '/').
+  // This is depth-independent: a saved-card or ?key= auto-unlock on a shallow
+  // page (/hpclearning/index.html) or a deep one
+  // (/hpclearning/inference/<tutorial>/README.html) both resolve correctly.
+  function siteRoot() {
+    const path = window.location.pathname;
+    const marker = '/hpclearning/';
+    const idx = path.indexOf(marker);
+    if (idx !== -1) {
+      return path.slice(0, idx + marker.length);
+    }
+    // Local preview or any other host without the project prefix: the site
+    // root is '/', so the manifest sits at /assets/vip-licenses.json.
+    return '/';
+  }
+
+  function manifestUrl() {
+    return siteRoot() + 'assets/vip-licenses.json';
+  }
+
+  // Derive the per-card AES-GCM wrap key via PBKDF2 using manifest KDF params.
+  async function deriveWrapKey(card, kdf) {
+    const baseKey = await window.crypto.subtle.importKey(
+      'raw',
+      enc.encode(normalizeCard(card)),
+      { name: 'PBKDF2' },
+      false,
+      ['deriveKey']
+    );
+    return window.crypto.subtle.deriveKey(
+      {
+        name: 'PBKDF2',
+        salt: base64ToBytes(kdf.salt),
+        iterations: kdf.iterations,
+        hash: kdf.hash || 'SHA-256'
+      },
+      baseKey,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt']
+    );
+  }
+
+  // Try to unwrap CK from a single envelope with a candidate wrap key.
+  // Returns an imported AES-GCM content key on success, or null on failure.
+  async function unwrapCk(envelope, wrapKey) {
+    try {
+      const iv = base64ToBytes(envelope.wrapIv);
+      const wrapped = base64ToBytes(envelope.wrapped);
+      const ckBuf = await window.crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv: iv },
+        wrapKey,
+        wrapped
+      );
+      const ckBytes = new Uint8Array(ckBuf);
+      if (ckBytes.length !== 32) return null;
+      return await window.crypto.subtle.importKey(
+        'raw',
+        ckBytes,
+        { name: 'AES-GCM' },
+        false,
+        ['decrypt']
+      );
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // Decrypt single block with an imported content key (CK).
+  async function decryptBlock(ivBase64, cipherBase64, contentKey) {
+    const iv = base64ToBytes(ivBase64);
+    const cipher = base64ToBytes(cipherBase64);
+    const decryptedBuf = await window.crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: iv },
+      contentKey,
+      cipher
+    );
+    return dec.decode(decryptedBuf);
+  }
+
+  // Toast Notification
+  function showToast(message, duration = 3500) {
+    let toast = document.getElementById('hpc-vip-toast');
+    if (!toast) {
+      toast = document.createElement('div');
+      toast.id = 'hpc-vip-toast';
+      toast.className = 'vip-toast';
+      document.body.appendChild(toast);
+    }
+    toast.innerHTML = message;
+    toast.classList.add('show');
+    setTimeout(() => {
+      toast.classList.remove('show');
+    }, duration);
+  }
+
+  // Initialize VIP Engine
+  const hpcVip = {
+    currentKey: null,
+    isUnlocked: false,
+    manifest: null,
+    contentKey: null,
+
+    // Fetch and cache the license manifest. Resolves to the manifest object or
+    // null if it cannot be loaded.
+    async loadManifest() {
+      if (this.manifest) return this.manifest;
+      try {
+        const res = await fetch(manifestUrl(), { cache: 'no-cache' });
+        if (!res.ok) return null;
+        const data = await res.json();
+        if (!data || !data.kdf || !Array.isArray(data.envelopes)) return null;
+        this.manifest = data;
+        return data;
+      } catch (e) {
+        console.warn('Failed to load VIP license manifest:', e);
+        return null;
+      }
+    },
+
+    // Recover the content key CK from a buyer card by iterating envelopes.
+    // Returns an imported AES-GCM content key, or null if no envelope unwraps.
+    async recoverContentKey(card) {
+      const manifest = await this.loadManifest();
+      if (!manifest) return null;
+      const wrapKey = await deriveWrapKey(card, manifest.kdf);
+      for (const envelope of manifest.envelopes) {
+        const ck = await unwrapCk(envelope, wrapKey);
+        if (ck) return ck;
+      }
+      return null;
+    },
+
+    async init() {
+      // Defense-in-depth: unwrap any lock card if pandoc accidentally rendered it in <pre><code>
+      document.querySelectorAll('.vip-locked-container .vip-lock-card').forEach(card => {
+        const code = card.querySelector('pre code');
+        if (code && (code.textContent.includes('vip-btn') || code.textContent.includes('openModal()'))) {
+          card.innerHTML = code.textContent;
+        }
+      });
+
+      this.injectModal();
+      this.injectTopBanner();
+
+      // Check URL query parameter: ?key=... or ?vip_key=...
+      const urlParams = new URLSearchParams(window.location.search);
+      const urlKey = urlParams.get('key') || urlParams.get('vip_key');
+
+      if (urlKey) {
+        const success = await this.unlock(urlKey, true);
+        if (success) {
+          showToast('🎉 <b>恭喜！VIP 课程已自动为您一键解锁！</b>', 4500);
+          // Clean URL without refresh
+          try {
+            const cleanUrl = window.location.pathname + window.location.hash;
+            window.history.replaceState({}, document.title, cleanUrl);
+          } catch (e) {}
+          return;
+        }
+      }
+
+      // Check localStorage
+      const savedKey = localStorage.getItem(STORAGE_KEY);
+      if (savedKey) {
+        await this.unlock(savedKey, false);
+      } else {
+        this.updateUI(false);
+      }
+    },
+
+    async unlock(key, isUserInput = false) {
+      if (!key || !key.trim()) return false;
+      const trimmed = key.trim();
+
+      const containers = document.querySelectorAll('.vip-locked-container');
+
+      try {
+        // Recover CK from the card via the envelope manifest.
+        const contentKey = await this.recoverContentKey(trimmed);
+        if (!contentKey) {
+          throw new Error('No envelope matched this card');
+        }
+
+        // If there are locked containers, validate CK by decrypting the first.
+        if (containers.length > 0) {
+          const first = containers[0];
+          const iv = first.getAttribute('data-iv');
+          const cipher = first.getAttribute('data-cipher');
+          if (iv && cipher) {
+            await decryptBlock(iv, cipher, contentKey);
+          }
+        }
+
+        // Validation passed. Persist the card and unlock.
+        this.currentKey = trimmed;
+        this.contentKey = contentKey;
+        this.isUnlocked = true;
+        localStorage.setItem(STORAGE_KEY, trimmed);
+
+        // Decrypt all containers (no-op when there are none on this page).
+        await this.decryptAll(contentKey);
+        this.updateUI(true);
+        if (window.gtag) {
+          window.gtag('event', isUserInput ? 'vip_unlock_success' : 'vip_auto_unlock', {
+            page_path: location.pathname
+          });
+        }
+
+        if (isUserInput) {
+          showToast('✨ <b>VIP 密钥验证成功！全部参考答案已解锁。</b>');
+          this.closeModal();
+        }
+        return true;
+      } catch (err) {
+        console.warn('VIP Key validation failed:', err);
+        if (isUserInput) {
+          const alertBox = document.getElementById('vip-modal-alert');
+          if (alertBox) {
+            alertBox.className = 'vip-modal-alert error';
+            alertBox.innerText = '❌ 密钥无效或已失效，请核对微店发货卡密后重试。';
+          }
+        } else {
+          localStorage.removeItem(STORAGE_KEY);
+          this.updateUI(false);
+        }
+        return false;
+      }
+    },
+
+    async decryptAll(contentKey) {
+      if (!contentKey) contentKey = this.contentKey;
+      if (!contentKey && this.currentKey) {
+        contentKey = await this.recoverContentKey(this.currentKey);
+        this.contentKey = contentKey;
+      }
+      if (!contentKey) return;
+
+      const containers = document.querySelectorAll('.vip-locked-container');
+      for (const container of containers) {
+        const iv = container.getAttribute('data-iv');
+        const cipher = container.getAttribute('data-cipher');
+        const card = container.querySelector('.vip-lock-card');
+        let contentBox = container.querySelector('.vip-decrypted-content');
+        if (!contentBox) {
+          contentBox = document.createElement('div');
+          contentBox.className = 'vip-decrypted-content';
+          container.appendChild(contentBox);
+        }
+
+        if (iv && cipher) {
+          try {
+            const html = await decryptBlock(iv, cipher, contentKey);
+            contentBox.innerHTML = html;
+            if (card) card.style.display = 'none';
+            contentBox.style.display = 'block';
+          } catch (e) {
+            console.error('Failed to decrypt container:', e);
+          }
+        }
+      }
+
+      // Dynamically build a Question Navigation Index for long chapters
+      const contentBoxes = document.querySelectorAll('.vip-decrypted-content');
+      contentBoxes.forEach(box => {
+        if (box.querySelector('.vip-dynamic-toc')) return;
+        const qHeadings = box.querySelectorAll('h2, h3');
+        if (qHeadings.length > 3) {
+          const tocDiv = document.createElement('div');
+          tocDiv.className = 'vip-dynamic-toc';
+          tocDiv.innerHTML = '<div class="vip-toc-title">📑 本章题目快速跳转导航（共 ' + qHeadings.length + ' 题）</div><div class="vip-toc-list"></div>';
+          const list = tocDiv.querySelector('.vip-toc-list');
+          qHeadings.forEach((h, idx) => {
+            const anchorId = 'q-anchor-' + (idx + 1);
+            h.id = anchorId;
+            const a = document.createElement('a');
+            a.className = 'vip-toc-item';
+            a.href = '#' + anchorId;
+            a.innerText = h.innerText.replace(/^[#\s]+/, '');
+            list.appendChild(a);
+          });
+          box.insertBefore(tocDiv, box.firstChild);
+        }
+      });
+    },
+
+    lock() {
+      localStorage.removeItem(STORAGE_KEY);
+      this.currentKey = null;
+      this.contentKey = null;
+      this.isUnlocked = false;
+
+      // Reset DOM
+      const containers = document.querySelectorAll('.vip-locked-container');
+      for (const container of containers) {
+        const card = container.querySelector('.vip-lock-card');
+        const contentBox = container.querySelector('.vip-decrypted-content');
+        if (card) card.style.display = 'flex';
+        if (contentBox) {
+          contentBox.style.display = 'none';
+          contentBox.innerHTML = '';
+        }
+      }
+
+      this.updateUI(false);
+      showToast('🔒 已退出 VIP 授权状态');
+    },
+
+    updateNavbar(unlocked) {
+      if (document.documentElement.lang === 'en') return;
+      let navItem = document.getElementById('vip-nav-item');
+      if (!navItem) {
+        const navList = document.querySelector('.navbar-nav.ms-auto') || document.querySelector('.navbar-nav');
+        if (navList) {
+          navItem = document.createElement('li');
+          navItem.id = 'vip-nav-item';
+          navItem.className = 'nav-item';
+          navList.insertBefore(navItem, navList.firstChild);
+        }
+      }
+      if (navItem) {
+        if (unlocked) {
+          navItem.innerHTML = `<a class="nav-link" href="javascript:void(0)" onclick="window.hpcVip.openModal()" title="VIP 密钥已生效，点击可查看或复制" style="display:inline-flex;align-items:center;padding:0.25rem 0.35rem;"><span class="hpc-vip-pill unlocked"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.5"/></svg>VIP 已解锁</span></a>`;
+        } else {
+          navItem.innerHTML = `<a class="nav-link" href="javascript:void(0)" onclick="window.hpcVip.openModal()" title="输入卡密即可解锁全站付费内容" style="display:inline-flex;align-items:center;padding:0.25rem 0.35rem;"><span class="hpc-vip-pill"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5.5" cy="8" r="2.75"/><path d="M8.25 8H14M11.75 8v2.25"/></svg>密钥解锁</span></a>`;
+        }
+      }
+    },
+
+    updateUI(unlocked) {
+      if (document.documentElement.lang === 'en') return;
+      this.updateNavbar(unlocked);
+      const banner = document.getElementById('vip-page-banner');
+      if (!banner) return;
+
+      // #vip-page-banner is only injected on regular lessons without .vip-locked-container;
+      // render lightweight recommendation strip with depth-safe siteRoot() URL.
+      const path = window.location.pathname;
+      const interviewUrl = siteRoot() + 'interview/index.html';
+
+      // Only lessons that actually run an LLM / external API benefit from an
+      // API-quota note, so payai is gated to an allowlist of those paths.
+      const apiLessonPrefixes = ['/inference/', '/rl/'];
+      const needsApiQuota = apiLessonPrefixes.some(p => path.includes(p));
+
+      const apiItem = needsApiQuota ? `
+          <div class="rec-item">
+            <span class="rec-tag rec-tag-tools">API 额度</span>
+            <span class="rec-desc">跑本模块示例需要海外 LLM API 额度，可按需充值：</span>
+            <a href="https://payai.top?utm_source=hpclearning&utm_medium=footer&utm_campaign=footer" target="_blank" class="rec-link rec-link-highlight">payai.top</a>
+            <span class="rec-sep">·</span>
+            <a href="https://payai.win?utm_source=hpclearning&utm_medium=footer&utm_campaign=footer" target="_blank" class="rec-link">payai.win</a>
+          </div>` : '';
+
+      banner.className = 'lesson-footer-recommend';
+      banner.innerHTML = `
+        <div class="rec-row">
+          <div class="rec-item">
+            <span class="rec-tag rec-tag-interview">面试进阶</span>
+            <span class="rec-desc">大厂高频面试真题与手撕 Kernel：</span>
+            <a href="${interviewUrl}" class="rec-link">面试真题题库 &rarr;</a>
+          </div>${apiItem}
+        </div>
+      `;
+    },
+
+    copyKey() {
+      if (this.currentKey) {
+        navigator.clipboard.writeText(this.currentKey).then(() => {
+          showToast('✅ 密钥已复制到剪贴板！');
+        }).catch(() => {
+          prompt('您的 VIP 密钥如下，请长按复制：', this.currentKey);
+        });
+      }
+    },
+
+    injectTopBanner() {
+      if (document.getElementById('vip-page-banner')) return;
+
+      // Pages that already carry their own lesson-level lock card
+      // (.vip-locked-container) must not get the site-wide promo banner:
+      // two stacked lock cards read as two different paid products, and the
+      // banner's copy ("面试核心题库") is about a different surface anyway.
+      if (document.querySelector('.vip-locked-container')) return;
+
+      // Do not inject on root homepage
+      const path = window.location.pathname;
+      const isRoot = path === '/' || path.endsWith('/index.html') || path.endsWith('/hpclearning/') || path.endsWith('/hpclearning/index.html');
+      const isLesson = path.includes('/train/') || path.includes('/cuda/') || path.includes('/triton/') ||
+                       path.includes('/cutlass/') || path.includes('/mlir/') || path.includes('/runtime/') ||
+                       path.includes('/inference/') || path.includes('/platform/') || path.includes('/rl/') ||
+                       path.includes('/diagnostics/') || path.includes('/cheatsheet/') || path.includes('/system_design/') ||
+                       path.includes('/interview/');
+      if (isRoot && !isLesson) return;
+
+      const mainContent = document.querySelector('main.content') || document.querySelector('main');
+      if (!mainContent) return;
+
+      const banner = document.createElement('div');
+      banner.id = 'vip-page-banner';
+      banner.className = 'vip-top-banner locked';
+
+      // Move to the very end of the article: right before .course-pagination if present
+      const pagination = document.querySelector('.course-pagination');
+      if (pagination && pagination.parentNode) {
+        pagination.parentNode.insertBefore(banner, pagination);
+      } else {
+        mainContent.appendChild(banner);
+      }
+    },
+
+    injectModal() {
+      if (document.getElementById('vip-unlock-modal-backdrop')) return;
+      if (window.location.pathname.includes('/en/') || (document.documentElement.lang || '').toLowerCase().startsWith('en')) return;
+
+      const modalHtml = `
+        <div id="vip-unlock-modal-backdrop" class="vip-modal-backdrop">
+          <div class="vip-modal">
+            <button class="vip-modal-close" onclick="window.hpcVip.closeModal()">&times;</button>
+            <div class="vip-modal-header">
+              <div class="vip-modal-title">🔐 激活 VIP 面试课程</div>
+              <div class="vip-modal-subtitle">输入在微店购买后自动收到的专属解锁密钥</div>
+            </div>
+            <div id="vip-modal-alert" class="vip-modal-alert"></div>
+            <div class="vip-input-group">
+              <label class="vip-input-label" for="vip-license-input">专属 VIP 解锁密钥 (License Key)</label>
+              <input id="vip-license-input" class="vip-input" type="text" placeholder="例如：HPC-VIP-XXXX-XXXX" autocomplete="off" />
+            </div>
+            <div class="vip-modal-footer">
+              <button class="vip-btn vip-btn-primary" style="width:100%; padding:0.75rem; font-size:0.95rem;" onclick="window.hpcVip.handleModalSubmit()">
+                🚀 立即验证并解锁全部内容
+              </button>
+              <div class="vip-modal-footer-hint">
+                还没有解锁密钥？<a href="https://weidian.com/item.html?itemID=7884224812&utm_source=hpclearning&utm_medium=modal&utm_campaign=modal" target="_blank">前往微店下单获取卡密（也可在闲鱼搜索 archer中了箭 人工发卡）&rarr;</a>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+
+      const div = document.createElement('div');
+      div.innerHTML = modalHtml;
+      document.body.appendChild(div.firstElementChild);
+
+      // Handle Enter key in input
+      const input = document.getElementById('vip-license-input');
+      if (input) {
+        input.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            window.hpcVip.handleModalSubmit();
+          }
+        });
+      }
+
+      // Close modal when clicking backdrop
+      const backdrop = document.getElementById('vip-unlock-modal-backdrop');
+      if (backdrop) {
+        backdrop.addEventListener('click', (e) => {
+          if (e.target === backdrop) {
+            window.hpcVip.closeModal();
+          }
+        });
+      }
+    },
+
+    openModal() {
+      const backdrop = document.getElementById('vip-unlock-modal-backdrop');
+      const input = document.getElementById('vip-license-input');
+      const alertBox = document.getElementById('vip-modal-alert');
+      if (alertBox) alertBox.className = 'vip-modal-alert';
+      if (input && this.currentKey) input.value = this.currentKey;
+      if (backdrop) {
+        backdrop.classList.add('active');
+        setTimeout(() => input && input.focus(), 100);
+      }
+    },
+
+    closeModal() {
+      const backdrop = document.getElementById('vip-unlock-modal-backdrop');
+      if (backdrop) backdrop.classList.remove('active');
+    },
+
+    async handleModalSubmit() {
+      const input = document.getElementById('vip-license-input');
+      if (!input || !input.value.trim()) {
+        const alertBox = document.getElementById('vip-modal-alert');
+        if (alertBox) {
+          alertBox.className = 'vip-modal-alert error';
+          alertBox.innerText = '请输入您的 VIP 解锁密钥';
+        }
+        return;
+      }
+      await this.unlock(input.value.trim(), true);
+    }
+  };
+
+  window.hpcVip = hpcVip;
+
+  // Auto initialize on DOM ready
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => hpcVip.init());
+  } else {
+    hpcVip.init();
+  }
+})();
+</script>
+<script>
+(function () {
+  function resolveAssetUrl(relPath) {
+    var rootMeta = document.querySelector('meta[name="quarto:offset"]');
+    var offset = rootMeta ? rootMeta.getAttribute("content") || "./" : "./";
+    return offset + relPath;
+  }
+
+  // Always load privacy-respecting funnel telemetry (zero-error no-op when static-only).
+  if (!window.HpcTelemetry && !document.querySelector('script[data-hpc-telemetry="1"]')) {
+    var ft = document.createElement("script");
+    ft.src = resolveAssetUrl("assets/funnel-telemetry.js");
+    ft.defer = true;
+    ft.dataset.hpcTelemetry = "1";
+    document.body.appendChild(ft);
+  }
+
+  var apiBase = window.HPC_BILLING_API_BASE || (window.HPC_BILLING_CONFIG && window.HPC_BILLING_CONFIG.apiBase);
+  if (!apiBase || typeof apiBase !== "string" || !/^https?:\/\//.test(apiBase)) {
+    return;
+  }
+
+  window.HPC_BILLING_CONFIG = Object.assign({ apiBase: apiBase }, window.HPC_BILLING_CONFIG || {});
+
+  function wireHooks() {
+    if (!window.HpcBilling) return;
+    document.querySelectorAll("[data-checkout-plan]").forEach(function (btn) {
+      if (btn.dataset.hpcBillingBound) return;
+      btn.dataset.hpcBillingBound = "1";
+      btn.addEventListener("click", function (ev) {
+        var plan = btn.getAttribute("data-checkout-plan");
+        if (!plan) return;
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        window.HpcBilling.launchCheckout(plan);
+      }, true);
+    });
+  }
+
+  if (window.HpcBilling) {
+    wireHooks();
+    return;
+  }
+
+  var script = document.createElement("script");
+  script.src = resolveAssetUrl("assets/global-auth.js");
+  script.defer = true;
+  script.dataset.apiBase = apiBase;
+  script.onload = wireHooks;
+  document.body.appendChild(script);
+})();
+</script>
+<script>
+/* HTML flow diagrams (generated by scripts/mermaid_to_html.py).
+ * Boxes are laid out by CSS from their real text, so labels never overflow.
+ * This script only (1) stacks left-to-right diagrams vertically when the column is
+ * too narrow and (2) draws the connector arrows + edge labels between laid-out boxes. */
+(function () {
+  "use strict";
+  var NS = "http://www.w3.org/2000/svg";
+  var uid = 0;
+
+  // Left-to-right chains that do not fit the column are stacked top-to-bottom instead
+  // of squeezing their boxes. Widest chains are stacked first until nothing overflows.
+  function fitModes(root) {
+    var comps = Array.prototype.slice.call(root.querySelectorAll(".fd-comp.fd-lr[data-minw]"));
+    comps.forEach(function (c) { c.classList.remove("fd-vert"); });
+    var avail = root.clientWidth - 8;
+    comps.sort(function (a, b) { return +b.dataset.minw - +a.dataset.minw; });
+    comps.forEach(function (c) { if (+c.dataset.minw > avail) c.classList.add("fd-vert"); });
+    for (var i = 0; i < comps.length && root.scrollWidth > root.clientWidth + 1; i++) {
+      comps[i].classList.add("fd-vert");
+    }
+  }
+
+  function box(el, base) {
+    var r = el.getBoundingClientRect();
+    return { l: r.left - base.left, t: r.top - base.top, r: r.right - base.left, b: r.bottom - base.top,
+             w: r.width, h: r.height, cx: r.left - base.left + r.width / 2, cy: r.top - base.top + r.height / 2 };
+  }
+
+  function bez(p, t) {
+    var u = 1 - t;
+    return [u*u*u*p[0] + 3*u*u*t*p[2] + 3*u*t*t*p[4] + t*t*t*p[6],
+            u*u*u*p[1] + 3*u*u*t*p[3] + 3*u*t*t*p[5] + t*t*t*p[7]];
+  }
+
+  // point at fraction t of the total length of a polyline
+  function along(pts, t) {
+    var segs = [], total = 0;
+    for (var i = 1; i < pts.length; i++) {
+      var L = Math.hypot(pts[i][0] - pts[i-1][0], pts[i][1] - pts[i-1][1]);
+      segs.push(L); total += L;
+    }
+    var want = total * t;
+    for (var j = 0; j < segs.length; j++) {
+      if (want <= segs[j] || j === segs.length - 1) {
+        var f = segs[j] ? want / segs[j] : 0;
+        return [pts[j][0] + (pts[j+1][0] - pts[j][0]) * f, pts[j][1] + (pts[j+1][1] - pts[j][1]) * f];
+      }
+      want -= segs[j];
+    }
+    return pts[0];
+  }
+
+  // Catmull-Rom through the waypoints, as cubic Bezier segments
+  function smooth(pts) {
+    var d = "M" + pts[0][0] + "," + pts[0][1];
+    for (var i = 0; i < pts.length - 1; i++) {
+      var p0 = pts[i - 1] || pts[i], p1 = pts[i], p2 = pts[i + 1], p3 = pts[i + 2] || p2;
+      d += " C" + (p1[0] + (p2[0] - p0[0]) / 6) + "," + (p1[1] + (p2[1] - p0[1]) / 6) + " " +
+           (p2[0] - (p3[0] - p1[0]) / 6) + "," + (p2[1] - (p3[1] - p1[1]) / 6) + " " + p2[0] + "," + p2[1];
+    }
+    return d;
+  }
+
+  function hit(a, b, pad) {
+    return a.l < b.r + pad && a.r > b.l - pad && a.t < b.b + pad && a.b > b.t - pad;
+  }
+
+  function contains(a, b) { return a.l <= b.l && a.t <= b.t && a.r >= b.r && a.b >= b.b; }
+
+  function svgEl(tag, attrs) {
+    var e = document.createElementNS(NS, tag);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    return e;
+  }
+
+  function draw(root, pass) {
+    pass = pass || 0;
+    if (!pass) {  // fresh layout: undo gap growth from earlier passes
+      root.querySelectorAll(".fd-gap[data-grow]").forEach(function (g) { g.style.removeProperty("--grow"); g.removeAttribute("data-grow"); });
+    }
+    var edges = root.querySelectorAll(":scope > .fd-e");
+    var old = root.querySelector(":scope > svg.fd-svg"), oldLayer = root.querySelector(":scope > .fd-labels");
+    if (old) { old.setAttribute("width", 0); old.setAttribute("height", 0); }
+    if (oldLayer) oldLayer.innerHTML = "";
+    fitModes(root);
+    if (!edges.length) return;
+    var rr = root.getBoundingClientRect();
+    if (!rr.width) return;  // hidden (collapsed callout, inactive tab)
+    // coordinates relative to the root's scrollable padding box (where the svg is anchored)
+    var base = { left: rr.left + root.clientLeft - root.scrollLeft, top: rr.top + root.clientTop - root.scrollTop,
+                 width: root.clientWidth, height: root.clientHeight };
+
+    var svg = root.querySelector(":scope > svg.fd-svg");
+    var layer = root.querySelector(":scope > .fd-labels");
+    if (!svg) {
+      var id = "fd" + (++uid);
+      svg = svgEl("svg", { "class": "fd-svg", "aria-hidden": "true" });
+      svg.dataset.mid = id;
+      var defs = svgEl("defs", {});
+      ["solid", "dash", "thick"].forEach(function (k) {
+        var m = svgEl("marker", { id: id + "-" + k, viewBox: "0 0 10 10", refX: "9", refY: "5",
+          markerWidth: k === "thick" ? "9" : "8", markerHeight: k === "thick" ? "9" : "8",
+          markerUnits: "userSpaceOnUse", orient: "auto-start-reverse" });
+        m.appendChild(svgEl("path", { d: "M0,0 L10,5 L0,10 z", "class": "fd-head fd-head-" + k }));
+        defs.appendChild(m);
+      });
+      svg.appendChild(defs);
+      root.insertBefore(svg, root.firstChild);
+      layer = document.createElement("div");
+      layer.className = "fd-labels";
+      root.appendChild(layer);
+    }
+    var mid = svg.dataset.mid;
+    svg.setAttribute("width", Math.max(root.scrollWidth, base.width));
+    svg.setAttribute("height", Math.max(root.scrollHeight, base.height));
+    while (svg.childNodes.length > 1) svg.removeChild(svg.lastChild);
+    layer.innerHTML = "";
+
+    var find = function (nid) {
+      var all = root.querySelectorAll("[data-nid]");
+      for (var i = 0; i < all.length; i++) if (all[i].dataset.nid === nid) return all[i];
+      return null;
+    };
+    var obstacles = [];
+    root.querySelectorAll(".fd-node, .fd-sg-title").forEach(function (n) { obstacles.push(box(n, base)); });
+
+    // 1) choose sides for every edge
+    var specs = [];
+    edges.forEach(function (e) {
+      var s = find(e.dataset.s), t = find(e.dataset.t);
+      if (!s || !t) return;
+      var S = box(s, base), T = box(t, base);
+      if (contains(S, T) || contains(T, S)) return;  // edge into own container: implied by nesting
+      var h = Math.max(T.l - S.r, S.l - T.r), v = Math.max(T.t - S.b, S.t - T.b);
+      var spec = { e: e, S: S, T: T };
+      if (h >= v && h > 0) { spec.o = "h"; spec.ss = T.l >= S.r ? "r" : "l"; spec.ts = spec.ss === "r" ? "l" : "r"; }
+      else if (v > 0) { spec.o = "v"; spec.ss = T.t >= S.b ? "b" : "t"; spec.ts = spec.ss === "b" ? "t" : "b"; }
+      else { spec.o = "h"; spec.ss = T.cx >= S.cx ? "r" : "l"; spec.ts = spec.ss === "r" ? "l" : "r"; }
+      specs.push(spec);
+    });
+
+    // 2) spread several edges sharing one side of a box
+    var ports = {};
+    function port(el, side, spec, other) {
+      var key = el + "|" + side;
+      (ports[key] = ports[key] || []).push({ spec: spec, end: other });
+    }
+    specs.forEach(function (sp) {
+      port(sp.e.dataset.s, sp.ss, sp, "s");
+      port(sp.e.dataset.t, sp.ts, sp, "t");
+    });
+    Object.keys(ports).forEach(function (key) {
+      var list = ports[key];
+      var horiz = /\|[tb]$/.test(key);
+      list.sort(function (a, b) {
+        var oa = a.end === "s" ? a.spec.T : a.spec.S, ob = b.end === "s" ? b.spec.T : b.spec.S;
+        return horiz ? oa.cx - ob.cx : oa.cy - ob.cy;
+      });
+      list.forEach(function (it, i) {
+        it.spec[it.end + "f"] = (i + 1) / (list.length + 1);
+      });
+    });
+
+    // 3) paths + labels
+    var placed = [], backLanes = 0, sgBoxes = [], grow = [];
+    root.querySelectorAll(".fd-sg").forEach(function (n) { sgBoxes.push(box(n, base)); });
+    specs.forEach(function (sp) {
+      var S = sp.S, T = sp.T, sf = sp.sf || 0.5, tf = sp.tf || 0.5;
+      function pt(B, side, f) {
+        if (side === "r") return [B.r, B.t + B.h * f];
+        if (side === "l") return [B.l, B.t + B.h * f];
+        if (side === "b") return [B.l + B.w * f, B.b];
+        return [B.l + B.w * f, B.t];
+      }
+      var a = pt(S, sp.ss, sf), b = pt(T, sp.ts, tf), p;
+      var back = (sp.o === "v" && sp.ss === "t" && S.t - T.b > 60) || (sp.o === "h" && sp.ss === "l" && S.l - T.r > 60);
+      if (back) {
+        // feedback edge: go around the outside of everything between the two boxes
+        var lane = 22 + (backLanes++) * 12;
+        var all = obstacles.concat(sgBoxes), W = root.scrollWidth, H = root.scrollHeight;
+        if (sp.o === "v") {
+          // down out of the source, along the outer lane, then into the top of the target
+          var left = (S.cx + T.cx) / 2 < W / 2, lx = left ? Math.min(S.l, T.l) : Math.max(S.r, T.r);
+          all.forEach(function (o) { if (o.b > T.t && o.t < S.b) lx = left ? Math.min(lx, o.l) : Math.max(lx, o.r); });
+          lx = left ? Math.max(lx - lane, 4) : Math.min(lx + lane, W - 4);
+          var yb = S.b + 10 + backLanes * 4, yt = T.t - 10 - backLanes * 4;
+          a = [S.cx, S.b]; b = [T.cx, T.t];
+          sp.route = [a, [a[0], yb], [lx, yb], [lx, yt], [b[0], yt], b];
+        } else {
+          var up = (S.cy + T.cy) / 2 < H / 2, ly = up ? Math.min(S.t, T.t) : Math.max(S.b, T.b);
+          all.forEach(function (o) { if (o.r > T.l && o.l < S.r) ly = up ? Math.min(ly, o.t) : Math.max(ly, o.b); });
+          ly = up ? Math.max(ly - lane, 4) : Math.min(ly + lane, H - 4);
+          var xa = S.r + 10 + backLanes * 4, xb = T.l - 10 - backLanes * 4;
+          a = [S.r, S.cy]; b = [T.l, T.cy];
+          sp.route = [a, [xa, a[1]], [xa, ly], [xb, ly], [xb, b[1]], b];
+        }
+        p = [a[0], a[1], a[0], a[1], b[0], b[1], b[0], b[1]];
+      } else if (sp.o === "h") {
+        var c = Math.max(18, Math.abs(b[0] - a[0]) / 2);
+        var sx = sp.ss === "r" ? 1 : -1;
+        p = [a[0], a[1], a[0] + sx * c, a[1], b[0] - sx * c, b[1], b[0], b[1]];
+      } else {
+        var d = Math.max(16, Math.abs(b[1] - a[1]) / 2);
+        var sy = sp.ss === "b" ? 1 : -1;
+        p = [a[0], a[1], a[0], a[1] + sy * d, b[0], b[1] - sy * d, b[0], b[1]];
+      }
+      var via = (sp.e.dataset.via || "").split(",").filter(Boolean).map(find).filter(Boolean);
+      if (via.length && !sp.route) {
+        var pts = via.map(function (dn) { var D = box(dn, base); return [D.cx, D.cy]; });
+        var f = pts[0], l = pts[pts.length - 1];
+        var vert = Math.abs(f[1] - S.cy) >= Math.abs(f[0] - S.cx);
+        var a2 = vert ? [S.cx, f[1] > S.cy ? S.b : S.t] : [f[0] > S.cx ? S.r : S.l, S.cy];
+        var b2 = vert ? [T.cx, l[1] > T.cy ? T.b : T.t] : [l[0] > T.cx ? T.r : T.l, T.cy];
+        sp.route = [a2].concat(pts, [b2]);
+        sp.smooth = true;
+        p = [a2[0], a2[1], a2[0], a2[1], b2[0], b2[1], b2[0], b2[1]];
+      }
+      var k = sp.e.dataset.k;
+      var d = sp.smooth ? smooth(sp.route) : sp.route
+        ? "M" + sp.route.map(function (q) { return q[0] + "," + q[1]; }).join(" L")
+        : "M" + p[0] + "," + p[1] + " C" + p[2] + "," + p[3] + " " + p[4] + "," + p[5] + " " + p[6] + "," + p[7];
+      var path = svgEl("path", { d: d, "class": "fd-edge fd-edge-" + k + (sp.route ? " fd-edge-back" : "") });
+      if (sp.e.dataset.h === "1") path.setAttribute("marker-end", "url(#" + mid + "-" + k + ")");
+      if (sp.e.dataset.b === "1") path.setAttribute("marker-start", "url(#" + mid + "-" + k + ")");
+      svg.appendChild(path);
+
+      if (sp.e.innerHTML.trim()) {
+        var lab = document.createElement("div");
+        lab.className = "fd-label";
+        lab.innerHTML = sp.e.innerHTML;
+        layer.appendChild(lab);
+        var w = lab.offsetWidth, h = lab.offsetHeight, best = null;
+        var ts = [0.5, 0.38, 0.62, 0.28, 0.72, 0.18, 0.82];
+        // try along the path first, then beside it (label still touches its line)
+        var offs = [[0, 0], [w / 2 + 6, 0], [-w / 2 - 6, 0], [0, h / 2 + 5], [0, -h / 2 - 5]];
+        for (var oi = 0; oi < offs.length && !best; oi++) {
+          for (var i = 0; i < ts.length && !best; i++) {
+            var q = sp.route ? along(sp.route, ts[i]) : bez(p, ts[i]);
+            var cx = q[0] + offs[oi][0], cy = q[1] + offs[oi][1];
+            var r = { l: cx - w / 2, t: cy - h / 2, r: cx + w / 2, b: cy + h / 2 };
+            if (r.l < 0 || r.t < 0 || r.r > root.scrollWidth || r.b > root.scrollHeight) continue;
+            var clash = obstacles.some(function (o) { return hit(r, o, 2); }) || placed.some(function (o) { return hit(r, o, 3); });
+            if (!clash) best = r;
+          }
+        }
+        if (!best) {
+          // just before the arrowhead, in the gap in front of the target box
+          var end = sp.route ? sp.route[sp.route.length - 1] : [p[6], p[7]];
+          var prev = sp.route ? sp.route[sp.route.length - 2] : [p[4], p[5]];
+          var dx = end[0] - prev[0], dy = end[1] - prev[1];
+          var near = Math.abs(dy) >= Math.abs(dx)
+            ? [[end[0], end[1] - Math.sign(dy || 1) * (h / 2 + 4)]]
+            : [[end[0] - Math.sign(dx || 1) * (w / 2 + 4), end[1]]];
+          near.push([near[0][0] + w + 6, near[0][1]], [near[0][0] - w - 6, near[0][1]]);
+          for (var ni = 0; ni < near.length && !best; ni++) {
+            var r2 = { l: near[ni][0] - w / 2, t: near[ni][1] - h / 2, r: near[ni][0] + w / 2, b: near[ni][1] + h / 2 };
+            if (r2.l < 0 || r2.t < 0 || r2.r > root.scrollWidth) continue;
+            if (!obstacles.some(function (o) { return hit(r2, o, 1); }) && !placed.some(function (o) { return hit(r2, o, 2); })) best = r2;
+          }
+        }
+        if (!best && pass < 4) grow.push({ S: S, T: T, w: w, h: h, o: sp.o });
+        if (!best) {
+          var q0 = sp.route ? along(sp.route, 0.5) : bez(p, 0.5);
+          best = { l: q0[0] - w / 2, t: q0[1] - h / 2, r: q0[0] + w / 2, b: q0[1] + h / 2 };
+          lab.classList.add("fd-label-tight");
+        }
+        placed.push(best);
+        lab.style.left = best.l + "px";
+        lab.style.top = best.t + "px";
+      }
+    });
+
+    // labels that found no free spot: widen the rank gap they sit in, then redo
+    if (grow.length) {
+      var gaps = Array.prototype.slice.call(root.querySelectorAll(".fd-gap")), changed = false;
+      grow.forEach(function (g) {
+        gaps.forEach(function (el) {
+          var G = box(el, base), vert = G.w <= 2;  // vertical gap = thin horizontal spacer
+          var lo = vert ? Math.min(g.S.cy, g.T.cy) : Math.min(g.S.cx, g.T.cx);
+          var hi = vert ? Math.max(g.S.cy, g.T.cy) : Math.max(g.S.cx, g.T.cx);
+          var a = vert ? G.t : G.l, b = vert ? G.b : G.r;
+          if (a >= lo && b <= hi && !el.dataset.grow) {
+            el.dataset.grow = "1";
+            el.style.setProperty("--grow", Math.ceil((vert ? g.h : g.w) + 12) + "px");
+            changed = true;
+          }
+        });
+      });
+      if (changed) draw(root, pass + 1);
+    }
+  }
+
+  function init() {
+    var roots = document.querySelectorAll(".fd.fd-flow");
+    if (!roots.length) return;
+    var pending = new Set(), raf = 0;
+    function schedule(r) {
+      pending.add(r);
+      if (!raf) raf = requestAnimationFrame(function () {
+        raf = 0;
+        var list = Array.from(pending); pending.clear();
+        list.forEach(draw);
+      });
+    }
+    // only width changes matter; height changes are caused by our own layout passes
+    var ro = "ResizeObserver" in window ? new ResizeObserver(function (es) {
+      es.forEach(function (e) {
+        var w = Math.round(e.contentRect.width);
+        if (e.target._fdW !== w) { e.target._fdW = w; schedule(e.target); }
+      });
+    }) : null;
+    roots.forEach(function (r) { r.classList.add("fd-js"); schedule(r); if (ro) ro.observe(r); });
+    window.addEventListener("resize", function () { roots.forEach(schedule); });
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { roots.forEach(schedule); });
+    window.addEventListener("load", function () { roots.forEach(schedule); });
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+  else init();
+})();
+</script>
+<style>
+  #hpc-progress-widget {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    z-index: 1020;
+    width: 232px;
+    padding: 11px 13px;
+    border-radius: 12px;
+    border: 1px solid var(--border-light, rgba(9, 9, 11, 0.09));
+    background: var(--bg-surface, #ffffff);
+    box-shadow: var(--shadow-md, 0 6px 20px rgba(9, 9, 11, 0.08));
+    font-size: 12.5px;
+    color: var(--text-main, #3f3f46);
+    line-height: 1.45;
+  }
+  body.quarto-dark #hpc-progress-widget {
+    background: var(--bg-surface, #111215);
+    border-color: var(--border-light, rgba(255, 255, 255, 0.09));
+    color: var(--text-main, #d4d4d8);
+  }
+  #hpc-progress-widget .hpc-progress-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  #hpc-progress-widget .hpc-progress-row strong {
+    color: var(--text-strong, #09090b);
+    font-size: 12.5px;
+    font-weight: 700;
+  }
+  #hpc-progress-widget .hpc-dock-streak {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 9999px;
+    background: var(--primary-soft, rgba(29, 78, 216, 0.08));
+    color: var(--primary-accent, #1d4ed8);
+  }
+  #hpc-progress-widget .hpc-progress-count {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-variant-numeric: tabular-nums;
+    font-size: 11.5px;
+    color: var(--text-muted, #71717a);
+  }
+  #hpc-progress-widget .hpc-progress-bar {
+    height: 5px;
+    margin: 7px 0 9px;
+    border-radius: 9999px;
+    background: var(--bg-subtle, #f4f4f5);
+    overflow: hidden;
+  }
+  #hpc-progress-widget .hpc-progress-fill {
+    height: 100%;
+    width: 0;
+    border-radius: 9999px;
+    background: var(--primary-accent, #1d4ed8);
+    transition: width 0.2s ease;
+  }
+  #hpc-progress-widget .hpc-dock-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  #hpc-progress-widget .hpc-mark-btn {
+    flex: 1 1 auto;
+    padding: 6px 8px;
+    border-radius: 8px;
+    border: 1px solid var(--border-strong, rgba(9, 9, 11, 0.16));
+    background: var(--bg-canvas-alt, #fafafa);
+    color: var(--text-strong, #09090b);
+    font-weight: 600;
+    font-size: 11.5px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  }
+  #hpc-progress-widget .hpc-mark-btn:hover {
+    border-color: var(--primary-accent, #1d4ed8);
+    color: var(--primary-accent, #1d4ed8);
+    background: var(--primary-soft, rgba(29, 78, 216, 0.07));
+  }
+  #hpc-progress-widget .hpc-mark-btn.done {
+    background: var(--status-ok, #15803d);
+    border-color: var(--status-ok, #15803d);
+    color: #ffffff;
+  }
+  body.quarto-dark #hpc-progress-widget .hpc-mark-btn.done {
+    background: #16a34a;
+    border-color: #16a34a;
+    color: #ffffff;
+  }
+  #hpc-progress-widget .hpc-icon-btn {
+    flex: 0 0 auto;
+    padding: 6px 8px;
+    border-radius: 8px;
+    border: 1px solid var(--border-strong, rgba(9, 9, 11, 0.16));
+    background: var(--bg-surface, #ffffff);
+    color: var(--text-muted, #71717a);
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+  }
+  #hpc-progress-widget .hpc-icon-btn:hover {
+    border-color: var(--primary-accent, #1d4ed8);
+    color: var(--primary-accent, #1d4ed8);
+    background: var(--primary-soft, rgba(29, 78, 216, 0.07));
+  }
+  a.hpc-completed-link::after {
+    content: " ✓";
+    color: var(--status-ok, #15803d);
+    font-weight: 700;
+  }
+  @media (max-width: 1199px) {
+    #hpc-progress-widget {
+      position: static;
+      width: 100%;
+      max-width: none;
+      margin: 2rem 0 0;
+      padding: 12px 14px;
+      box-shadow: none;
+    }
+  }
+</style>
+<script>
+(function () {
+  const TOTAL_LESSONS = 108;
+  window.HPC_TOTAL_LESSONS = TOTAL_LESSONS;
+  var meta = document.querySelector('meta[name="quarto:offset"]');
+  var offset = meta ? meta.getAttribute('content') || './' : './';
+  var s = document.createElement('script');
+  s.src = offset + 'assets/hpc-experience.js';
+  s.defer = true;
+  document.body.appendChild(s);
+})();
+</script>
+<script id="quarto-html-after-body" type="application/javascript">
+  window.document.addEventListener("DOMContentLoaded", function (event) {
+    // Ensure there is a toggle, if there isn't float one in the top right
+    if (window.document.querySelector('.quarto-color-scheme-toggle') === null) {
+      const a = window.document.createElement('a');
+      a.classList.add('top-right');
+      a.classList.add('quarto-color-scheme-toggle');
+      a.href = "";
+      a.onclick = function() { try { window.quartoToggleColorScheme(); } catch {} return false; };
+      const i = window.document.createElement("i");
+      i.classList.add('bi');
+      a.appendChild(i);
+      window.document.body.appendChild(a);
+    }
+    setColorSchemeToggle(hasAlternateSentinel())
+    const icon = "";
+    const anchorJS = new window.AnchorJS();
+    anchorJS.options = {
+      placement: 'right',
+      icon: icon
+    };
+    anchorJS.add('.anchored');
+    const isCodeAnnotation = (el) => {
+      for (const clz of el.classList) {
+        if (clz.startsWith('code-annotation-')) {                     
+          return true;
+        }
+      }
+      return false;
+    }
+    const onCopySuccess = function(e) {
+      // button target
+      const button = e.trigger;
+      // don't keep focus
+      button.blur();
+      // flash "checked"
+      button.classList.add('code-copy-button-checked');
+      var currentTitle = button.getAttribute("title");
+      button.setAttribute("title", "Copied!");
+      let tooltip;
+      if (window.bootstrap) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "Copied!");
+        tooltip = new bootstrap.Tooltip(button, 
+          { trigger: "manual", 
+            customClass: "code-copy-button-tooltip",
+            offset: [0, -8]});
+        tooltip.show();    
+      }
+      setTimeout(function() {
+        if (tooltip) {
+          tooltip.hide();
+          button.removeAttribute("data-bs-title");
+          button.removeAttribute("data-bs-toggle");
+          button.removeAttribute("data-bs-placement");
+        }
+        button.setAttribute("title", currentTitle);
+        button.classList.remove('code-copy-button-checked');
+      }, 1000);
+      // clear code selection
+      e.clearSelection();
+    }
+    const getTextToCopy = function(trigger) {
+      const outerScaffold = trigger.parentElement.cloneNode(true);
+      const codeEl = outerScaffold.querySelector('code');
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+    const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+      text: getTextToCopy
+    });
+    clipboard.on('success', onCopySuccess);
+    if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+      const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+        text: getTextToCopy,
+        container: window.document.getElementById('quarto-embedded-source-code-modal')
+      });
+      clipboardModal.on('success', onCopySuccess);
+    }
+      var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+      var mailtoRegex = new RegExp(/^mailto:/);
+        var filterRegex = new RegExp("https:\/\/learn\.payai\.win\/");
+      var isInternal = (href) => {
+          return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+      }
+      // Inspect non-navigation links and adorn them if external
+     var links = window.document.querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      for (var i=0; i<links.length; i++) {
+        const link = links[i];
+        if (!isInternal(link.href)) {
+          // undo the damage that might have been done by quarto-nav.js in the case of
+          // links that we want to consider external
+          if (link.dataset.originalHref !== undefined) {
+            link.href = link.dataset.originalHref;
+          }
+        }
+      }
+    function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+      const config = {
+        allowHTML: true,
+        maxWidth: 500,
+        delay: 100,
+        arrow: false,
+        appendTo: function(el) {
+            return el.parentElement;
+        },
+        interactive: true,
+        interactiveBorder: 10,
+        theme: 'quarto',
+        placement: 'bottom-start',
+      };
+      if (contentFn) {
+        config.content = contentFn;
+      }
+      if (onTriggerFn) {
+        config.onTrigger = onTriggerFn;
+      }
+      if (onUntriggerFn) {
+        config.onUntrigger = onUntriggerFn;
+      }
+      window.tippy(el, config); 
+    }
+    const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+    for (var i=0; i<noterefs.length; i++) {
+      const ref = noterefs[i];
+      tippyHover(ref, function() {
+        // use id or data attribute instead here
+        let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+        try { href = new URL(href).hash; } catch {}
+        const id = href.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note) {
+          return note.innerHTML;
+        } else {
+          return "";
+        }
+      });
+    }
+    const xrefs = window.document.querySelectorAll('a.quarto-xref');
+    const processXRef = (id, note) => {
+      // Strip column container classes
+      const stripColumnClz = (el) => {
+        el.classList.remove("page-full", "page-columns");
+        if (el.children) {
+          for (const child of el.children) {
+            stripColumnClz(child);
+          }
+        }
+      }
+      stripColumnClz(note)
+      if (id === null || id.startsWith('sec-')) {
+        // Special case sections, only their first couple elements
+        const container = document.createElement("div");
+        if (note.children && note.children.length > 2) {
+          container.appendChild(note.children[0].cloneNode(true));
+          for (let i = 1; i < note.children.length; i++) {
+            const child = note.children[i];
+            if (child.tagName === "P" && child.innerText === "") {
+              continue;
+            } else {
+              container.appendChild(child.cloneNode(true));
+              break;
+            }
+          }
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(container);
+          }
+          return container.innerHTML
+        } else {
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(note);
+          }
+          return note.innerHTML;
+        }
+      } else {
+        // Remove any anchor links if they are present
+        const anchorLink = note.querySelector('a.anchorjs-link');
+        if (anchorLink) {
+          anchorLink.remove();
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        if (note.classList.contains("callout")) {
+          return note.outerHTML;
+        } else {
+          return note.innerHTML;
+        }
+      }
+    }
+    for (var i=0; i<xrefs.length; i++) {
+      const xref = xrefs[i];
+      tippyHover(xref, undefined, function(instance) {
+        instance.disable();
+        let url = xref.getAttribute('href');
+        let hash = undefined; 
+        if (url.startsWith('#')) {
+          hash = url;
+        } else {
+          try { hash = new URL(url).hash; } catch {}
+        }
+        if (hash) {
+          const id = hash.replace(/^#\/?/, "");
+          const note = window.document.getElementById(id);
+          if (note !== null) {
+            try {
+              const html = processXRef(id, note.cloneNode(true));
+              instance.setContent(html);
+            } finally {
+              instance.enable();
+              instance.show();
+            }
+          } else {
+            // See if we can fetch this
+            fetch(url.split('#')[0])
+            .then(res => res.text())
+            .then(html => {
+              const parser = new DOMParser();
+              const htmlDoc = parser.parseFromString(html, "text/html");
+              const note = htmlDoc.getElementById(id);
+              if (note !== null) {
+                const html = processXRef(id, note);
+                instance.setContent(html);
+              } 
+            }).finally(() => {
+              instance.enable();
+              instance.show();
+            });
+          }
+        } else {
+          // See if we can fetch a full url (with no hash to target)
+          // This is a special case and we should probably do some content thinning / targeting
+          fetch(url)
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.querySelector('main.content');
+            if (note !== null) {
+              // This should only happen for chapter cross references
+              // (since there is no id in the URL)
+              // remove the first header
+              if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+                note.children[0].remove();
+              }
+              const html = processXRef(null, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      }, function(instance) {
+      });
+    }
+        let selectedAnnoteEl;
+        const selectorForAnnotation = ( cell, annotation) => {
+          let cellAttr = 'data-code-cell="' + cell + '"';
+          let lineAttr = 'data-code-annotation="' +  annotation + '"';
+          const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+          return selector;
+        }
+        const selectCodeLines = (annoteEl) => {
+          const doc = window.document;
+          const targetCell = annoteEl.getAttribute("data-target-cell");
+          const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+          const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+          const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+          const lineIds = lines.map((line) => {
+            return targetCell + "-" + line;
+          })
+          let top = null;
+          let height = null;
+          let parent = null;
+          if (lineIds.length > 0) {
+              //compute the position of the single el (top and bottom and make a div)
+              const el = window.document.getElementById(lineIds[0]);
+              top = el.offsetTop;
+              height = el.offsetHeight;
+              parent = el.parentElement.parentElement;
+            if (lineIds.length > 1) {
+              const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+              const bottom = lastEl.offsetTop + lastEl.offsetHeight;
+              height = bottom - top;
+            }
+            if (top !== null && height !== null && parent !== null) {
+              // cook up a div (if necessary) and position it 
+              let div = window.document.getElementById("code-annotation-line-highlight");
+              if (div === null) {
+                div = window.document.createElement("div");
+                div.setAttribute("id", "code-annotation-line-highlight");
+                div.style.position = 'absolute';
+                parent.appendChild(div);
+              }
+              div.style.top = top - 2 + "px";
+              div.style.height = height + 4 + "px";
+              div.style.left = 0;
+              let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+              if (gutterDiv === null) {
+                gutterDiv = window.document.createElement("div");
+                gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+                gutterDiv.style.position = 'absolute';
+                const codeCell = window.document.getElementById(targetCell);
+                const gutter = codeCell.querySelector('.code-annotation-gutter');
+                gutter.appendChild(gutterDiv);
+              }
+              gutterDiv.style.top = top - 2 + "px";
+              gutterDiv.style.height = height + 4 + "px";
+            }
+            selectedAnnoteEl = annoteEl;
+          }
+        };
+        const unselectCodeLines = () => {
+          const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+          elementsIds.forEach((elId) => {
+            const div = window.document.getElementById(elId);
+            if (div) {
+              div.remove();
+            }
+          });
+          selectedAnnoteEl = undefined;
+        };
+          // Handle positioning of the toggle
+      window.addEventListener(
+        "resize",
+        throttle(() => {
+          elRect = undefined;
+          if (selectedAnnoteEl) {
+            selectCodeLines(selectedAnnoteEl);
+          }
+        }, 10)
+      );
+      function throttle(fn, ms) {
+      let throttle = false;
+      let timer;
+        return (...args) => {
+          if(!throttle) { // first call gets through
+              fn.apply(this, args);
+              throttle = true;
+          } else { // all the others get throttled
+              if(timer) clearTimeout(timer); // cancel #2
+              timer = setTimeout(() => {
+                fn.apply(this, args);
+                timer = throttle = false;
+              }, ms);
+          }
+        };
+      }
+        // Attach click handler to the DT
+        const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+        for (const annoteDlNode of annoteDls) {
+          annoteDlNode.addEventListener('click', (event) => {
+            const clickedEl = event.target;
+            if (clickedEl !== selectedAnnoteEl) {
+              unselectCodeLines();
+              const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+              if (activeEl) {
+                activeEl.classList.remove('code-annotation-active');
+              }
+              selectCodeLines(clickedEl);
+              clickedEl.classList.add('code-annotation-active');
+            } else {
+              // Unselect the line
+              unselectCodeLines();
+              clickedEl.classList.remove('code-annotation-active');
+            }
+          });
+        }
+    const findCites = (el) => {
+      const parentEl = el.parentElement;
+      if (parentEl) {
+        const cites = parentEl.dataset.cites;
+        if (cites) {
+          return {
+            el,
+            cites: cites.split(' ')
+          };
+        } else {
+          return findCites(el.parentElement)
+        }
+      } else {
+        return undefined;
+      }
+    };
+    var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+    for (var i=0; i<bibliorefs.length; i++) {
+      const ref = bibliorefs[i];
+      const citeInfo = findCites(ref);
+      if (citeInfo) {
+        tippyHover(citeInfo.el, function() {
+          var popup = window.document.createElement('div');
+          citeInfo.cites.forEach(function(cite) {
+            var citeDiv = window.document.createElement('div');
+            citeDiv.classList.add('hanging-indent');
+            citeDiv.classList.add('csl-entry');
+            var biblioDiv = window.document.getElementById('ref-' + cite);
+            if (biblioDiv) {
+              citeDiv.innerHTML = biblioDiv.innerHTML;
+            }
+            popup.appendChild(citeDiv);
+          });
+          return popup.innerHTML;
+        });
+      }
+    }
+  });
+  </script>
+<nav class="page-navigation">
+  <div class="nav-page nav-page-previous">
+      <a href="../en/system-design-moe.html" class="pagination-link" aria-label="System Design: 10,000-GPU MoE Pretraining Cluster Architecture">
+        <i class="bi bi-arrow-left-short"></i> <span class="nav-page-text">System Design: 10,000-GPU MoE Pretraining Cluster Architecture</span>
+      </a>          
+  </div>
+  <div class="nav-page nav-page-next">
+      <a href="../en/interview-samples.html" class="pagination-link" aria-label="12 Staff-Level AI Infra Interview Questions (With Worked Derivations &amp; Rubrics)">
+        <span class="nav-page-text">12 Staff-Level AI Infra Interview Questions (With Worked Derivations &amp; Rubrics)</span> <i class="bi bi-arrow-right-short"></i>
+      </a>
+  </div>
+</nav>
+</div> <!-- /content -->
+<footer class="footer">
+  <div class="nav-footer">
+    <div class="nav-footer-left">
+<p>HPC &amp; AI Infra Engineering</p>
+</div>   
+    <div class="nav-footer-center">
+      &nbsp;
+    <div class="toc-actions d-sm-block d-md-none"><ul><li><a href="https://github.com/hsthanb4/hpclearning/issues" class="toc-action"><i class="bi bi-github"></i>Report an issue</a></li></ul></div></div>
+    <div class="nav-footer-right">
+      <ul class="footer-items list-unstyled">
+    <li class="nav-item">
+    <a class="nav-link" href="../en/about.html">
+<p>About</p>
+</a>
+  </li>  
+    <li class="nav-item">
+    <a class="nav-link" href="../en/pricing.html">
+<p>Pricing</p>
+</a>
+  </li>  
+    <li class="nav-item">
+    <a class="nav-link" href="../tools/index.html">
+<p>Tools</p>
+</a>
+  </li>  
+    <li class="nav-item">
+    <a class="nav-link" href="../changelog.html">
+<p>Changelog</p>
+</a>
+  </li>  
+    <li class="nav-item">
+    <a class="nav-link" href="../en/legal/terms.html">
+<p>Terms</p>
+</a>
+  </li>  
+    <li class="nav-item">
+    <a class="nav-link" href="../en/legal/privacy.html">
+<p>Privacy</p>
+</a>
+  </li>  
+    <li class="nav-item">
+    <a class="nav-link" href="../en/legal/refund.html">
+<p>Refund</p>
+</a>
+  </li>  
+</ul>
+    </div>
+  </div>
+</footer>
+
+
+
+
+<script src="../site_libs/quarto-html/zenscroll-min.js"></script>
+</body></html>

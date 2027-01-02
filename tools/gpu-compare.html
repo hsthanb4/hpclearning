@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GPU Spec Comparator &amp; Roofline Explorer — HPC &amp; AI Infra</title>
+  <meta name="description" content="Side-by-side AI GPU hardware comparator with interactive SVG Roofline curves, GEMM/Decode arithmetic intensity, and $/TFLOP efficiency." />
+  <meta property="og:title" content="GPU Spec Comparator &amp; Roofline Explorer — HPC &amp; AI Infra" />
+  <meta property="og:url" content="https://learn.payai.win/tools/gpu-compare.html" />
+  <meta property="og:type" content="website" />
+  <meta property="og:image" content="https://learn.payai.win/assets/og/tool-gpu-compare.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:image" content="https://learn.payai.win/assets/og/tool-gpu-compare.png" />
+  <link rel="canonical" href="https://learn.payai.win/tools/gpu-compare.html" />
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"GPU Spec Comparator & Interactive Roofline Explorer","url":"https://learn.payai.win/tools/gpu-compare.html","applicationCategory":"DeveloperApplication","operatingSystem":"Any","isAccessibleForFree":true,"description":"Compare H100, H200, B200, GB200, A100, RTX 4090, MI300X, MI325X, and Ascend 910B across HBM bandwidth, NVLink interconnects, and interactive log-log Roofline ridge points.","provider":{"@type":"Organization","name":"PayAI","url":"https://payai.top/"}}</script>
+  <link rel="icon" href="../favicon.ico" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" media="print" onload="this.media='all'" />
+  <script>try{var q=localStorage.getItem('quarto-color-scheme'),t=q==='alternate'?'dark':q==='default'?'light':localStorage.getItem('hpclearning_tools_theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');document.documentElement.dataset.theme=t;document.documentElement.style.colorScheme=t;}catch(e){}</script>
+  <link rel="stylesheet" href="./styles/tools.css" />
+  <script defer src="../assets/funnel-telemetry.js"></script>
+  <style>
+    .picker-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+    .gpu-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--ink-secondary);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+    }
+    .gpu-chip:hover { background: var(--surface-alt); }
+    .gpu-chip.selected {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: var(--ink);
+    }
+    .chip-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 999px;
+      background: var(--ink-muted);
+    }
+    .roofline-grid {
+      display: grid;
+      grid-template-columns: minmax(290px, 350px) minmax(0, 1fr);
+      gap: 18px;
+      align-items: start;
+      margin-bottom: 18px;
+    }
+    .svg-box {
+      width: 100%;
+      overflow: hidden;
+    }
+    .svg-box svg {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+    .compare-cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 14px;
+      margin-bottom: 22px;
+    }
+    .gpu-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      border-top: 3px solid var(--accent);
+    }
+    .gpu-card-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .gpu-card h3 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 700;
+      line-height: 1.25;
+    }
+    .gpu-card-meta {
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+    .metric-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      font-size: 12.5px;
+      padding: 5px 0;
+      border-bottom: 1px dashed var(--border);
+    }
+    .metric-row:last-child { border-bottom: 0; }
+    .metric-row span:first-child { color: var(--ink-muted); }
+    .hidden { display: none !important; }
+    @media (max-width: 960px) {
+      .roofline-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="../index.html">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="12" height="12" rx="2"/><path d="M5.5 6h5M5.5 10h3"/></svg>
+        </span>
+        <span>HPC &amp; AI Infra</span>
+      </a>
+      <nav class="nav-links" id="primaryNav" aria-label="Tool navigation">
+        <a class="nav-link" href="./index.html" data-shell-i18n="nav_hub">Tools Hub</a>
+        <a class="nav-link" href="./labs.html" data-shell-i18n="nav_labs">Micro-Labs</a>
+        <a class="nav-link" href="./workbench.html" data-shell-i18n="nav_wb">Workbench</a>
+        <a class="nav-link" href="./memory-calculator.html" data-shell-i18n="nav_mem">Memory</a>
+        <a class="nav-link active" href="./gpu-compare.html" data-shell-i18n="nav_gpu">Roofline</a>
+        <a class="nav-link" href="./interview-drill.html" data-shell-i18n="nav_drill">Drill</a>
+        <a class="nav-link" href="../en/index.html" data-href-en="../en/index.html" data-href-zh="../index.html" data-shell-i18n="nav_curriculum">Curriculum</a>
+        <a class="nav-link" href="../en/pricing.html" data-shell-i18n="nav_pricing">Pricing</a>
+      </nav>
+      <div class="topbar-actions">
+        <button class="btn btn-sm" id="langToggle" type="button">中文</button>
+        <button class="btn btn-sm" id="themeToggle" type="button">Dark</button>
+        <button class="btn btn-sm nav-menu-btn" id="mobileNavToggle" type="button" aria-label="Toggle navigation menu" aria-expanded="false" aria-controls="primaryNav">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="page-header">
+      <div>
+        <h1 class="page-title" data-i18n="page_title">GPU Hardware Comparator &amp; Roofline Explorer</h1>
+        <p class="page-sub" data-i18n="page_sub">
+          Compare 2–4 accelerators across HBM bandwidth, NVLink/IF/HCCS interconnects, log-log Roofline ridge points, and effective $/TFLOP.
+        </p>
+      </div>
+      <div class="header-actions">
+        <button class="btn" id="exportPngBtn" type="button" data-i18n="btn_png">Export 1200×630 PNG</button>
+        <button class="btn" id="copyUrlBtn" type="button" data-i18n="btn_share">Copy Share URL</button>
+        <button class="btn btn-primary" id="copyMdBtn" type="button" data-i18n="btn_md">Copy Markdown Table</button>
+      </div>
+    </div>
+
+    <div style="margin-bottom: 8px; font-size: 12.5px; font-weight: 600; color: var(--ink-muted);" data-i18n="pick_hint">
+      Select 2–4 GPUs to compare on the Roofline chart:
+    </div>
+    <div class="picker-strip" id="gpuPicker"></div>
+
+    <section class="roofline-grid">
+      <aside class="panel">
+        <div class="panel-title" data-i18n="sec_workload">Roofline Workload</div>
+
+        <div class="field">
+          <label class="field-label" data-i18n="lbl_prec">Compute Precision</label>
+          <div class="segmented" style="width: 100%; justify-content: space-between;">
+            <button type="button" class="prec-btn active" data-prec="bf16" style="flex:1;">BF16</button>
+            <button type="button" class="prec-btn" data-prec="fp8" style="flex:1;">FP8</button>
+            <button type="button" class="prec-btn" data-prec="fp4" style="flex:1;">FP4</button>
+            <button type="button" class="prec-btn" data-prec="fp32" style="flex:1;">FP32</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label class="field-label" data-i18n="lbl_quick_presets">1-Click Roofline Presets</label>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;">
+            <button type="button" class="btn btn-sm roof-preset-btn" data-preset="classic">H100/B200/A100/4090</button>
+            <button type="button" class="btn btn-sm roof-preset-btn" data-preset="decode">Decode I=16</button>
+            <button type="button" class="btn btn-sm roof-preset-btn" data-preset="ridge">Ridge I=295</button>
+            <button type="button" class="btn btn-sm roof-preset-btn" data-preset="gemm">GEMM I=1024</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label class="field-label" data-i18n="lbl_ai_mode">Arithmetic Intensity Source</label>
+          <select id="aiModeSelect">
+            <option value="direct">Direct AI Slider (FLOPs/byte)</option>
+            <option value="gemm">GEMM Shape (M × N × K)</option>
+            <option value="decode">LLM Decode Batch Size</option>
+          </select>
+        </div>
+
+        <div id="directAiBox" class="field">
+          <label class="field-label" for="aiSlider">
+            <span data-i18n="lbl_ai">Arithmetic Intensity (I)</span>
+            <span class="field-val" id="aiReadout">160.0 FLOP/B</span>
+          </label>
+          <input id="aiSlider" type="range" min="0" max="12" step="0.05" value="7.32" />
+          <div style="display:flex; justify-content:space-between; font-size:11px; color:var(--ink-muted);" class="mono">
+            <span>1</span><span>16</span><span>256</span><span>4096</span>
+          </div>
+        </div>
+
+        <div id="gemmAiBox" class="hidden">
+          <div class="field-grid-3">
+            <div class="field"><label class="field-label" for="gemmM">M</label><input id="gemmM" type="number" min="1" value="256" /></div>
+            <div class="field"><label class="field-label" for="gemmN">N</label><input id="gemmN" type="number" min="1" value="8192" /></div>
+            <div class="field"><label class="field-label" for="gemmK">K</label><input id="gemmK" type="number" min="1" value="8192" /></div>
+          </div>
+          <div style="font-size: 12px; color: var(--ink-muted); margin-top: 4px;" id="gemmFormulaOut" class="mono"></div>
+        </div>
+
+        <div id="decodeAiBox" class="hidden">
+          <div class="field">
+            <label class="field-label" for="decodeBatch">
+              <span data-i18n="lbl_dec_batch">Decode Batch Size (B)</span>
+              <span class="field-val" id="decodeAiReadout">32 FLOP/B</span>
+            </label>
+            <input id="decodeBatch" type="number" min="1" max="4096" value="32" />
+          </div>
+          <div style="font-size: 12px; color: var(--ink-muted);" id="decodeFormulaOut" class="mono"></div>
+        </div>
+
+        <div class="divider"></div>
+        <div style="font-size: 12.5px; color: var(--ink-muted);" data-i18n="roofline_note">
+          Ridge Point I* = Peak TFLOPS / HBM BW (TB/s). Workloads left of I* are memory-bandwidth-bound; right of I* are compute-bound.
+        </div>
+      </aside>
+
+      <div class="panel">
+        <div class="panel-title">
+          <span data-i18n="sec_chart">Interactive Log-Log Roofline Chart</span>
+          <span class="badge badge-accent" id="chartSummaryBadge">BF16 · I = 160 FLOP/B</span>
+        </div>
+        <div class="svg-box" id="rooflineSvgWrap"></div>
+      </div>
+    </section>
+
+    <section class="compare-cards" id="compareCards"></section>
+
+    <section style="margin-top: 8px;">
+      <div class="panel-title" style="margin-bottom: 10px;">
+        <span data-i18n="sec_table">Full 11-GPU Hardware Specification Table (Click headers to sort)</span>
+      </div>
+      <div class="table-wrap">
+        <table id="gpuTable">
+          <thead>
+            <tr>
+              <th class="sortable" data-sort="name">GPU</th>
+              <th class="sortable" data-sort="arch">Arch</th>
+              <th class="sortable num" data-sort="hbm_gb">HBM (GB)</th>
+              <th class="sortable num" data-sort="hbm_bw_tb_s">BW (TB/s)</th>
+              <th class="sortable num" data-sort="bf16_tflops">BF16 (TF)</th>
+              <th class="sortable num" data-sort="fp8_tflops">FP8 (TF)</th>
+              <th class="sortable num" data-sort="fp4_tflops">FP4 (TF)</th>
+              <th class="sortable num" data-sort="ridge">Ridge I*</th>
+              <th class="sortable num" data-sort="intra_bi">Intra Bi/Uni (GB/s)</th>
+              <th class="sortable num" data-sort="inter_bi">Inter Bi/Uni (GB/s)</th>
+              <th class="sortable num" data-sort="tdp_w">TDP (W)</th>
+              <th class="sortable num" data-sort="usd_hr">$/hr</th>
+            </tr>
+          </thead>
+          <tbody id="gpuTableBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer class="conversion-footer">
+      <div class="conv-card">
+        <div>
+          <h3 data-i18n="nl_title">AI Infra Engineering Notes</h3>
+          <p data-i18n="nl_desc">Deep dives on Hopper/Blackwell microarchitecture, Roofline analysis, and Triton/CuTe kernels.</p>
+        </div>
+        <div>
+          <form class="newsletter-form" id="newsletterForm">
+            <input type="email" required placeholder="engineer@company.com" aria-label="Email address" />
+            <button class="btn btn-primary" type="submit" data-i18n="nl_btn">Subscribe</button>
+          </form>
+          <div id="newsletterStatus" style="font-size: 12px; color: var(--ok); margin-top: 6px;"></div>
+        </div>
+      </div>
+
+      <div class="conv-card">
+        <div>
+          <h3 data-i18n="course_title">HPC &amp; AI Infra Pro Course</h3>
+          <p data-i18n="course_desc">Go from hardware specs to writing saturating CUDA, Triton, and CUTLASS kernels across 108 lessons.</p>
+        </div>
+        <div>
+          <a class="btn btn-primary" href="../en/pricing.html" data-i18n="course_btn">Explore Pro Edition →</a>
+        </div>
+      </div>
+
+      <div class="conv-card">
+        <div>
+          <h3 data-i18n="mcp_card_title">Verified Hardware Baseline &amp; Cheatsheet</h3>
+          <p data-i18n="mcp_card_desc">Inspect full datasheet references, NVLink topologies, and whiteboard Roofline formulas across all 11 GPUs.</p>
+        </div>
+        <div>
+          <a class="btn" href="../en/hardware-spec.html" data-href-en="../en/hardware-spec.html" data-href-zh="../cheatsheet/hardware_spec.html" data-i18n="copy_mcp">Open Hardware Spec →</a>
+        </div>
+      </div>
+    </footer>
+  </main>
+
+  <script type="module" src="./lib/gpu-compare-app.mjs"></script>
+</body>
+</html>

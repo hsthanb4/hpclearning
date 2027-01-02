@@ -1,0 +1,3347 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="zh-CN" xml:lang="zh-CN"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.10.18">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+<meta name="dcterms.date" content="2026-12-31">
+<meta name="description" content="70B、混合精度 AdamW、16 B/param 静态账：纯 FSDP 每卡 8.75GB，HSDP shard=16 每卡 70GB，shard=8 每卡 140GB 装不下。三者通信总量相近，HSDP 买的是拓扑、付的是显存。">
+
+<title>128 卡 HSDP vs FSDP 怎么选？70B 显存与通信账本：8.75GB、70GB、140GB 装不下 – HPC &amp; AI Infra</title>
+<style>
+/* Default styles provided by pandoc.
+** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+*/
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+/* CSS for syntax highlighting */
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+  { counter-reset: source-line 0; }
+pre.numberSource code > span
+  { position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+  { content: counter(source-line);
+    position: relative; left: -1em; text-align: right; vertical-align: baseline;
+    border: none; display: inline-block;
+    -webkit-touch-callout: none; -webkit-user-select: none;
+    -khtml-user-select: none; -moz-user-select: none;
+    -ms-user-select: none; user-select: none;
+    padding: 0 4px; width: 4em;
+  }
+pre.numberSource { margin-left: 3em;  padding-left: 4px; }
+div.sourceCode
+  {   }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
+</style>
+
+
+<script src="../../site_libs/quarto-nav/quarto-nav.js"></script>
+<script src="../../site_libs/quarto-nav/headroom.min.js"></script>
+<script src="../../site_libs/clipboard/clipboard.min.js"></script>
+<script src="../../site_libs/quarto-search/autocomplete.umd.js"></script>
+<script src="../../site_libs/quarto-search/fuse.min.js"></script>
+<script src="../../site_libs/quarto-search/quarto-search.js"></script>
+<meta name="quarto:offset" content="../../">
+<link href="../../articles/fp8-nvfp4-quantization/index.html" rel="prev">
+<link href="../../assets/favicon.ico" rel="icon">
+<script src="../../site_libs/quarto-html/quarto.js" type="module"></script>
+<script src="../../site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="../../site_libs/quarto-html/popper.min.js"></script>
+<script src="../../site_libs/quarto-html/tippy.umd.min.js"></script>
+<script src="../../site_libs/quarto-html/anchor.min.js"></script>
+<link href="../../site_libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="../../site_libs/quarto-html/quarto-syntax-highlighting-bb62276ab45c84d9efd712f51ff97b5a.css" rel="stylesheet" class="quarto-color-scheme" id="quarto-text-highlighting-styles">
+<link href="../../site_libs/quarto-html/quarto-syntax-highlighting-dark-5a1953863e1f72ef3b996ef827f01ca7.css" rel="stylesheet" class="quarto-color-scheme quarto-color-alternate" id="quarto-text-highlighting-styles">
+<link href="../../site_libs/quarto-html/quarto-syntax-highlighting-bb62276ab45c84d9efd712f51ff97b5a.css" rel="stylesheet" class="quarto-color-scheme-extra" id="quarto-text-highlighting-styles">
+<script src="../../site_libs/bootstrap/bootstrap.min.js"></script>
+<link href="../../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="../../site_libs/bootstrap/bootstrap-a396c2cc76966b49bf9125be64a3ec0f.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
+<link href="../../site_libs/bootstrap/bootstrap-dark-a6f554cce0b32fd720a8c1f76e3c1831.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
+<link href="../../site_libs/bootstrap/bootstrap-a396c2cc76966b49bf9125be64a3ec0f.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
+<script id="quarto-search-options" type="application/json">{
+  "location": "navbar",
+  "copy-button": false,
+  "collapse-after": 3,
+  "panel-placement": "end",
+  "type": "overlay",
+  "limit": 50,
+  "keyboard-shortcut": [
+    "f",
+    "/",
+    "s"
+  ],
+  "show-item-context": false,
+  "language": {
+    "search-no-results-text": "没有结果",
+    "search-matching-documents-text": "匹配的文档",
+    "search-copy-link-title": "复制搜索链接",
+    "search-hide-matches-text": "隐藏其它匹配结果",
+    "search-more-match-text": "更多匹配结果",
+    "search-more-matches-text": "更多匹配结果",
+    "search-clear-button-title": "清除",
+    "search-text-placeholder": "",
+    "search-detached-cancel-button-title": "取消",
+    "search-submit-button-title": "提交",
+    "search-label": "搜索"
+  }
+}</script>
+<style>html{ scroll-behavior: smooth; }</style>
+<!-- Non-blocking Typography -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=Plus+Jakarta+Sans:wght@500;600;700;800&amp;family=JetBrains+Mono:wght@400;500;600;700&amp;display=swap" media="print" onload="this.media='all'">
+<noscript>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=Plus+Jakarta+Sans:wght@500;600;700;800&amp;family=JetBrains+Mono:wght@400;500;600;700&amp;display=swap">
+</noscript>
+
+<!-- Vercel Web Analytics (Production first-party) -->
+<script defer="" src="../../_vercel/insights/script.js"></script>
+<meta name="bytedance-verification-code" content="u7/+JNpoTRoQn9SrKTgZ">
+
+<!-- GA4 (G-2XJC490ZP6) + outbound_shop_click -->
+<script async="" src="https://www.googletagmanager.com/gtag/js?id=G-2XJC490ZP6"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+  gtag('config', 'G-2XJC490ZP6');
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest ? e.target.closest('a[href]') : null;
+    if (!a) return;
+    var h = a.href || '';
+    if (/^https?:\/\/([a-z0-9-]+\.)*(payai\.top|payai\.win|weidian\.com)(\/|$|\?)/i.test(h)) {
+      gtag('event', 'outbound_shop_click', { link_url: h, link_domain: a.hostname, page_path: location.pathname });
+    }
+  }, true);
+  // 付费墙转化事件：解锁按钮 / 下单按钮点击
+  document.addEventListener('click', function (e) {
+    var btn = e.target.closest ? e.target.closest('.vip-btn') : null;
+    if (!btn) return;
+    var eventName = btn.classList.contains('vip-btn-primary') ? 'vip_unlock_click' : 'vip_purchase_click';
+    gtag('event', eventName, {
+      page_path: location.pathname,
+      button_text: (btn.textContent || '').trim().slice(0, 60)
+    });
+  }, true);
+</script>
+
+<!-- PayAI entity graph (shared Organization @id) -->
+<script type="application/ld+json">
+{"@context":"https://schema.org","@graph":[
+{"@type":"Organization","@id":"https://payai.top/#org","name":"PayAI","url":"https://payai.top/"},
+{"@type":"WebSite","@id":"https://learn.payai.win/#website","url":"https://learn.payai.win/","name":"HPC / AI Infra 面试课程","inLanguage":"zh-CN","description":"AI Infra / HPC 中文面试课程：训练并行、CUDA/Triton/CUTLASS 算子、推理引擎源码、集群平台与性能诊断。","disambiguatingDescription":"PayAI 旗下中文 HPC / AI Infra 技术面试课程站，专注 GPU 算子与分布式训练系统工程教学。","publisher":{"@id":"https://payai.top/#org"},"about":{"@id":"https://payai.top/#org"}}
+]}
+</script>
+<meta name="keywords" content="HSDP, FSDP, FSDP2, fully_shard, 分布式训练, device mesh, all-gather, reduce-scatter, 显存优化">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "Article",
+  "headline": "128卡 HSDP vs FSDP 怎么选？分布式训练显存与通信开销硬核对比（70B 算例全账本）",
+  "description": "70B、混合精度 AdamW、16 B/param 静态账：纯 FSDP 每卡 8.75GB，HSDP shard=16 每卡 70GB，shard=8 每卡 140GB 装不下。三者通信总量相近，HSDP 买的是拓扑、付的是显存。",
+  "datePublished": "2026-12-31",
+  "dateModified": "2026-12-31",
+  "inLanguage": "zh-CN",
+  "url": "https://learn.payai.win/articles/hsdp-vs-fsdp-128gpu-70b/",
+  "mainEntityOfPage": "https://learn.payai.win/articles/hsdp-vs-fsdp-128gpu-70b/",
+  "image": "https://learn.payai.win/articles/hsdp-vs-fsdp-128gpu-70b/images/02-hsdp-fsdp-cover.webp",
+  "keywords": "HSDP, FSDP, FSDP2, fully_shard, 分布式训练, device mesh, all-gather, reduce-scatter, 显存优化",
+  "author": {"@id": "https://payai.top/#org"},
+  "publisher": {"@id": "https://payai.top/#org"}
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "128 卡训 70B，纯 FSDP 每卡静态显存多少？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "70B、16 B/param 静态总量 1120 GB，切 128 份为 8.75GB/卡；激活与临时缓冲另算。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "HSDP shard=8 为什么装不下？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "1120 GB ÷ 8 = 140GB/卡，静态状态本身已超过主流单卡显存量级，还没算激活；本算例只能在 shard=16 的 HSDP 与纯 FSDP 之间选。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "HSDP 是靠少搬字节取胜吗？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "不是。三者每 step 每卡通信总量相近，HSDP 买的是字节走哪条链路：把 all-gather 与 reduce-scatter 关进 shard 组，只让小得多的梯度分片 all-reduce 跨组，代价是显存。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "HSDP 和 FSDP 的代码差别大吗？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "FSDP2 下主要差在 device mesh：一维 mesh 是纯 FSDP，二维 mesh（第 0 维 replicate、第 1 维 shard）是 HSDP；维度顺序写反程序不报错但拓扑全错，须打印分组核对。"
+      }
+    }
+  ]
+}
+</script>
+
+
+<link rel="stylesheet" href="../../styles.css">
+<meta property="og:title" content="128 卡 HSDP vs FSDP 怎么选？70B 显存与通信账本：8.75GB、70GB、140GB 装不下">
+<meta property="og:description" content="70B、混合精度 AdamW、16 B/param 静态账：纯 FSDP 每卡 8.75GB，HSDP shard=16 每卡 70GB，shard=8 每卡 140GB 装不下。三者通信总量相近，HSDP 买的是拓扑、付的是显存。">
+<meta property="og:image" content="https://learn.payai.win/articles/hsdp-vs-fsdp-128gpu-70b/images/02-hsdp-fsdp-cover.webp">
+<meta property="og:site_name" content="HPC &amp; AI Infra">
+<meta name="twitter:title" content="128 卡 HSDP vs FSDP 怎么选？70B 显存与通信账本：8.75GB、70GB、140GB 装不下">
+<meta name="twitter:description" content="70B、混合精度 AdamW、16 B/param 静态账：纯 FSDP 每卡 8.75GB，HSDP shard=16 每卡 70GB，shard=8 每卡 140GB 装不下。三者通信总量相近，HSDP 买的是拓扑、付的是显存。">
+<meta name="twitter:image" content="https://learn.payai.win/articles/hsdp-vs-fsdp-128gpu-70b/images/02-hsdp-fsdp-cover.webp">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://learn.payai.win/articles/hsdp-vs-fsdp-128gpu-70b/">
+</head>
+
+<body class="nav-sidebar docked nav-fixed quarto-light"><script id="quarto-html-before-body" type="application/javascript">
+    const toggleBodyColorMode = (bsSheetEl) => {
+      const mode = bsSheetEl.getAttribute("data-mode");
+      const bodyEl = window.document.querySelector("body");
+      if (mode === "dark") {
+        bodyEl.classList.add("quarto-dark");
+        bodyEl.classList.remove("quarto-light");
+      } else {
+        bodyEl.classList.add("quarto-light");
+        bodyEl.classList.remove("quarto-dark");
+      }
+    }
+    const toggleBodyColorPrimary = () => {
+      const bsSheetEl = window.document.querySelector("link#quarto-bootstrap:not([rel=disabled-stylesheet])");
+      if (bsSheetEl) {
+        toggleBodyColorMode(bsSheetEl);
+      }
+    }
+    const setColorSchemeToggle = (alternate) => {
+      const toggles = window.document.querySelectorAll('.quarto-color-scheme-toggle');
+      for (let i=0; i < toggles.length; i++) {
+        const toggle = toggles[i];
+        if (toggle) {
+          if (alternate) {
+            toggle.classList.add("alternate");
+          } else {
+            toggle.classList.remove("alternate");
+          }
+        }
+      }
+    };
+    const toggleColorMode = (alternate) => {
+      // Switch the stylesheets
+      const primaryStylesheets = window.document.querySelectorAll('link.quarto-color-scheme:not(.quarto-color-alternate)');
+      const alternateStylesheets = window.document.querySelectorAll('link.quarto-color-scheme.quarto-color-alternate');
+      manageTransitions('#quarto-margin-sidebar .nav-link', false);
+      if (alternate) {
+        // note: dark is layered on light, we don't disable primary!
+        enableStylesheet(alternateStylesheets);
+        for (const sheetNode of alternateStylesheets) {
+          if (sheetNode.id === "quarto-bootstrap") {
+            toggleBodyColorMode(sheetNode);
+          }
+        }
+      } else {
+        disableStylesheet(alternateStylesheets);
+        enableStylesheet(primaryStylesheets)
+        toggleBodyColorPrimary();
+      }
+      manageTransitions('#quarto-margin-sidebar .nav-link', true);
+      // Switch the toggles
+      setColorSchemeToggle(alternate)
+      // Hack to workaround the fact that safari doesn't
+      // properly recolor the scrollbar when toggling (#1455)
+      if (navigator.userAgent.indexOf('Safari') > 0 && navigator.userAgent.indexOf('Chrome') == -1) {
+        manageTransitions("body", false);
+        window.scrollTo(0, 1);
+        setTimeout(() => {
+          window.scrollTo(0, 0);
+          manageTransitions("body", true);
+        }, 40);
+      }
+    }
+    const disableStylesheet = (stylesheets) => {
+      for (let i=0; i < stylesheets.length; i++) {
+        const stylesheet = stylesheets[i];
+        stylesheet.rel = 'disabled-stylesheet';
+      }
+    }
+    const enableStylesheet = (stylesheets) => {
+      for (let i=0; i < stylesheets.length; i++) {
+        const stylesheet = stylesheets[i];
+        if(stylesheet.rel !== 'stylesheet') { // for Chrome, which will still FOUC without this check
+          stylesheet.rel = 'stylesheet';
+        }
+      }
+    }
+    const manageTransitions = (selector, allowTransitions) => {
+      const els = window.document.querySelectorAll(selector);
+      for (let i=0; i < els.length; i++) {
+        const el = els[i];
+        if (allowTransitions) {
+          el.classList.remove('notransition');
+        } else {
+          el.classList.add('notransition');
+        }
+      }
+    }
+    const isFileUrl = () => {
+      return window.location.protocol === 'file:';
+    }
+    const hasAlternateSentinel = () => {
+      let styleSentinel = getColorSchemeSentinel();
+      if (styleSentinel !== null) {
+        return styleSentinel === "alternate";
+      } else {
+        return false;
+      }
+    }
+    const setStyleSentinel = (alternate) => {
+      const value = alternate ? "alternate" : "default";
+      if (!isFileUrl()) {
+        window.localStorage.setItem("quarto-color-scheme", value);
+      } else {
+        localAlternateSentinel = value;
+      }
+    }
+    const getColorSchemeSentinel = () => {
+      if (!isFileUrl()) {
+        const storageValue = window.localStorage.getItem("quarto-color-scheme");
+        return storageValue != null ? storageValue : localAlternateSentinel;
+      } else {
+        return localAlternateSentinel;
+      }
+    }
+    const toggleGiscusIfUsed = (isAlternate, darkModeDefault) => {
+      const baseTheme = document.querySelector('#giscus-base-theme')?.value ?? 'light';
+      const alternateTheme = document.querySelector('#giscus-alt-theme')?.value ?? 'dark';
+      let newTheme = '';
+      if(authorPrefersDark) {
+        newTheme = isAlternate ? baseTheme : alternateTheme;
+      } else {
+        newTheme = isAlternate ? alternateTheme : baseTheme;
+      }
+      const changeGiscusTheme = () => {
+        // From: https://github.com/giscus/giscus/issues/336
+        const sendMessage = (message) => {
+          const iframe = document.querySelector('iframe.giscus-frame');
+          if (!iframe) return;
+          iframe.contentWindow.postMessage({ giscus: message }, 'https://giscus.app');
+        }
+        sendMessage({
+          setConfig: {
+            theme: newTheme
+          }
+        });
+      }
+      const isGiscussLoaded = window.document.querySelector('iframe.giscus-frame') !== null;
+      if (isGiscussLoaded) {
+        changeGiscusTheme();
+      }
+    };
+    const authorPrefersDark = false;
+    const darkModeDefault = authorPrefersDark;
+      document.querySelector('link#quarto-text-highlighting-styles.quarto-color-scheme-extra').rel = 'disabled-stylesheet';
+      document.querySelector('link#quarto-bootstrap.quarto-color-scheme-extra').rel = 'disabled-stylesheet';
+    let localAlternateSentinel = darkModeDefault ? 'alternate' : 'default';
+    // Dark / light mode switch
+    window.quartoToggleColorScheme = () => {
+      // Read the current dark / light value
+      let toAlternate = !hasAlternateSentinel();
+      toggleColorMode(toAlternate);
+      setStyleSentinel(toAlternate);
+      toggleGiscusIfUsed(toAlternate, darkModeDefault);
+      window.dispatchEvent(new Event('resize'));
+    };
+    // Switch to dark mode if need be
+    if (hasAlternateSentinel()) {
+      toggleColorMode(true);
+    } else {
+      toggleColorMode(false);
+    }
+  </script>
+
+<div id="quarto-search-results"></div>
+  <header id="quarto-header" class="headroom fixed-top">
+    <nav class="navbar navbar-expand-lg " data-bs-theme="dark">
+      <div class="navbar-container container-fluid">
+      <div class="navbar-brand-container mx-auto">
+    <a class="navbar-brand" href="../../index.html">
+    <span class="navbar-title">HPC &amp; AI Infra</span>
+    </a>
+  </div>
+            <div id="quarto-search" class="" title="搜索"></div>
+          <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarCollapse" aria-controls="navbarCollapse" role="menu" aria-expanded="false" aria-label="展开或折叠导航栏" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
+  <span class="navbar-toggler-icon"></span>
+</button>
+          <div class="collapse navbar-collapse" id="navbarCollapse">
+            <ul class="navbar-nav navbar-nav-scroll me-auto">
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">课程体系</span>
+    </a>
+    <ul class="dropdown-menu" aria-labelledby="nav-menu-">    
+        <li>
+    <a class="dropdown-item" href="../../index.html">
+ <span class="dropdown-text">课程总览（中文首页）</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../changelog.html">
+ <span class="dropdown-text">更新日志与勘误</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li>
+    <a class="dropdown-item" href="../../train/index.html">
+ <span class="dropdown-text">1. 训练系统 (17课)</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../cuda/index.html">
+ <span class="dropdown-text">2. CUDA Kernel (11课)</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../triton/index.html">
+ <span class="dropdown-text">3. Triton Kernel (8课)</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../cutlass/index.html">
+ <span class="dropdown-text">4. CUTLASS / CuTe (8课)</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../mlir/index.html">
+ <span class="dropdown-text">5. MLIR 编译器（选修，8课）</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../runtime/index.html">
+ <span class="dropdown-text">6. 框架运行时 (9课)</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../inference/index.html">
+ <span class="dropdown-text">7. 推理引擎源码 (14课)</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../platform/index.html">
+ <span class="dropdown-text">8. 集群平台与运维 (8课)</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../rl/index.html">
+ <span class="dropdown-text">9. 强化学习与后训练 (11课)</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../diagnostics/index.html">
+ <span class="dropdown-text">10. 性能剖析与状态审计 (4课)</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../elective/index.html">
+ <span class="dropdown-text">选修：具身 / 端侧专题 (10课)</span></a>
+  </li>  
+    </ul>
+  </li>
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu--1" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">面试题库</span>
+    </a>
+    <ul class="dropdown-menu" aria-labelledby="nav-menu--1">    
+        <li>
+    <a class="dropdown-item" href="../../interview/index.html">
+ <span class="dropdown-text">核心高频八股真题题库 (197题)</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../cheatsheet/index.html">
+ <span class="dropdown-text">核心公式推导速查</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../cheatsheet/hardware_spec.html">
+ <span class="dropdown-text">硬件基准与物理规范</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li>
+    <a class="dropdown-item" href="../../system_design/index.html">
+ <span class="dropdown-text">系统设计专题总览</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../system_design/01_moe_pretrain_cluster.html">
+ <span class="dropdown-text">Case 1: 万卡 MoE 预训练平台</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../system_design/02_low_latency_inference_cluster.html">
+ <span class="dropdown-text">Case 2: 高并发低时延推理集群</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../system_design/03_embodied_fleet_data_flywheel.html">
+ <span class="dropdown-text">Case 3: 具身车队数据飞轮与后训练</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li>
+    <a class="dropdown-item" href="../../interview/index.html#vip-unlock">
+ <span class="dropdown-text">核心真题 VIP 解锁与微店发货</span></a>
+  </li>  
+    </ul>
+  </li>
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu--2" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">工程工具</span>
+    </a>
+    <ul class="dropdown-menu" aria-labelledby="nav-menu--2">    
+        <li>
+    <a class="dropdown-item" href="../../tools/index.html">
+ <span class="dropdown-text">工具总览 (Tools Hub)</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../tools/labs.html">
+ <span class="dropdown-text">交互式 GPU 与分布式微实验</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../tools/workbench.html">
+ <span class="dropdown-text">集群架构师生产工作台</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../tools/memory-calculator.html">
+ <span class="dropdown-text">大模型显存与 5D 并行计算器</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../tools/gpu-compare.html">
+ <span class="dropdown-text">GPU 规格与 Roofline 对比器</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../tools/interview-drill.html">
+ <span class="dropdown-text">AI Infra 面试白板刷题 (SM-2)</span></a>
+  </li>  
+    </ul>
+  </li>
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu--3" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">实战深文</span>
+    </a>
+    <ul class="dropdown-menu" aria-labelledby="nav-menu--3">    
+        <li>
+    <a class="dropdown-item" href="../../articles/index.html">
+ <span class="dropdown-text">全部实战深文总览 (6篇)</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li>
+    <a class="dropdown-item" href="../../articles/deepseek-v3-mla-kv-cache/index.html">
+ <span class="dropdown-text">DeepSeek-V3 MLA 压缩 KV Cache 账本</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../articles/h100-b200-roofline-flashattention/index.html">
+ <span class="dropdown-text">H100 vs B200 Roofline 与 FlashAttention</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../articles/hsdp-vs-fsdp-128gpu-70b/index.html">
+ <span class="dropdown-text">128 卡 HSDP vs FSDP (70B 账本)</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../articles/vllm-pagedattention-prefix-caching/index.html">
+ <span class="dropdown-text">vLLM PagedAttention 与 Prefix Caching</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../articles/fp8-nvfp4-quantization/index.html">
+ <span class="dropdown-text">FP8 E4M3/E5M2 与 NVFP4 量化实战</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../articles/vllm-vs-sglang-oom-ttft/index.html">
+ <span class="dropdown-text">vLLM vs SGLang OOM / TTFT 排错手册</span></a>
+  </li>  
+    </ul>
+  </li>
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-english" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">English</span>
+    </a>
+    <ul class="dropdown-menu" aria-labelledby="nav-menu-english">    
+        <li>
+    <a class="dropdown-item" href="../../en/index.html">
+ <span class="dropdown-text">English Home</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li>
+    <a class="dropdown-item" href="../../en/cheatsheet.html">
+ <span class="dropdown-text">Formula Cheatsheet</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../en/hardware-spec.html">
+ <span class="dropdown-text">GPU &amp; Interconnect Specs</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li>
+    <a class="dropdown-item" href="../../en/cuda-online-softmax.html">
+ <span class="dropdown-text">CUDA: Online Softmax</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../en/cuda-flashattention-gemm.html">
+ <span class="dropdown-text">CUDA: Tiled GEMM &amp; FlashAttention v1–v4</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../en/triton-cutlass-kernels.html">
+ <span class="dropdown-text">Kernels: Triton vs CUTLASS / CuTe</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../en/train-zero-memory.html">
+ <span class="dropdown-text">Training: ZeRO &amp; FSDP2</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../en/ulysses-hsdp.html">
+ <span class="dropdown-text">Training: Ulysses &amp; HSDP</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../en/inference-vllm-sglang.html">
+ <span class="dropdown-text">Inference: vLLM V1, SGLang &amp; PD</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../en/rl-grpo-rlvr-systems.html">
+ <span class="dropdown-text">Post-Training: PPO, GRPO &amp; RLVR</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../en/diagnostics-nsight-nccl.html">
+ <span class="dropdown-text">Diagnostics: Nsight, NCCL &amp; FP8</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li>
+    <a class="dropdown-item" href="../../en/system-design-moe.html">
+ <span class="dropdown-text">System Design: 10k-GPU MoE Cluster</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../en/system-design-inference.html">
+ <span class="dropdown-text">System Design: 100k+ RPM Inference</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../en/interview-samples.html">
+ <span class="dropdown-text">12 Staff Interview Samples</span></a>
+  </li>  
+        <li><hr class="dropdown-divider"></li>
+        <li>
+    <a class="dropdown-item" href="../../en/pricing.html">
+ <span class="dropdown-text">Pricing &amp; L&amp;D Expense</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../../en/about.html">
+ <span class="dropdown-text">About &amp; Contact</span></a>
+  </li>  
+    </ul>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link" href="../../en/pricing.html"> 
+<span class="menu-text">定价方案</span></a>
+  </li>  
+</ul>
+            <ul class="navbar-nav navbar-nav-scroll ms-auto">
+  <li class="nav-item compact">
+    <a class="nav-link" href="https://github.com/hsthanb4/hpclearning"> <i class="bi bi-github" role="img" aria-label="GitHub Repository">
+</i> 
+<span class="menu-text"></span></a>
+  </li>  
+</ul>
+          </div> <!-- /navcollapse -->
+            <div class="quarto-navbar-tools">
+  <a href="" class="quarto-color-scheme-toggle quarto-navigation-tool  px-1" onclick="window.quartoToggleColorScheme(); return false;" title="切换深色模式"><i class="bi"></i></a>
+</div>
+      </div> <!-- /container-fluid -->
+    </nav>
+  <nav class="quarto-secondary-nav">
+    <div class="container-fluid d-flex">
+      <button type="button" class="quarto-btn-toggle btn" data-bs-toggle="collapse" role="button" data-bs-target=".quarto-sidebar-collapse-item" aria-controls="quarto-sidebar" aria-expanded="false" aria-label="展开或折叠侧边栏导航" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
+        <i class="bi bi-layout-text-sidebar-reverse"></i>
+      </button>
+        <nav class="quarto-page-breadcrumbs" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="../../articles/hsdp-vs-fsdp-128gpu-70b/index.html">大规模分布式训练</a></li><li class="breadcrumb-item"><a href="../../articles/hsdp-vs-fsdp-128gpu-70b/index.html">128 卡 HSDP vs FSDP (70B 全账本)</a></li></ol></nav>
+        <a class="flex-grow-1" role="navigation" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item" aria-controls="quarto-sidebar" aria-expanded="false" aria-label="展开或折叠侧边栏导航" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">      
+        </a>
+    </div>
+  </nav>
+</header>
+<!-- content -->
+<div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article page-navbar">
+<!-- sidebar -->
+  <nav id="quarto-sidebar" class="sidebar collapse collapse-horizontal quarto-sidebar-collapse-item sidebar-navigation docked overflow-auto">
+    <div class="sidebar-menu-container"> 
+    <ul class="list-unstyled mt-1">
+        <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../articles/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">实战深文总览</span></a>
+  </div>
+</li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" role="navigation" aria-expanded="true">
+ <span class="menu-text">推理与 KV Cache</span></a>
+          <a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" role="navigation" aria-expanded="true" aria-label="展开或折叠此栏">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-1" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../articles/deepseek-v3-mla-kv-cache/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">DeepSeek-V3 MLA 压缩 KV Cache</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../articles/vllm-pagedattention-prefix-caching/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">vLLM PagedAttention 与 Prefix Caching</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../articles/vllm-vs-sglang-oom-ttft/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">vLLM vs SGLang OOM / TTFT 排错</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-2" role="navigation" aria-expanded="true">
+ <span class="menu-text">硬件 Roofline 与低精度量化</span></a>
+          <a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-2" role="navigation" aria-expanded="true" aria-label="展开或折叠此栏">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-2" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../articles/h100-b200-roofline-flashattention/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">H100 vs B200 Roofline 与 FlashAttention</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../articles/fp8-nvfp4-quantization/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">FP8 E4M3/E5M2 与 NVFP4 量化</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <a class="sidebar-item-text sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-3" role="navigation" aria-expanded="true">
+ <span class="menu-text">大规模分布式训练</span></a>
+          <a class="sidebar-item-toggle text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-3" role="navigation" aria-expanded="true" aria-label="展开或折叠此栏">
+            <i class="bi bi-chevron-right ms-2"></i>
+          </a> 
+      </div>
+      <ul id="quarto-sidebar-section-3" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../articles/hsdp-vs-fsdp-128gpu-70b/index.html" class="sidebar-item-text sidebar-link active">
+ <span class="menu-text">128 卡 HSDP vs FSDP (70B 全账本)</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+    </ul>
+    </div>
+</nav>
+<div id="quarto-sidebar-glass" class="quarto-sidebar-collapse-item" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item"></div>
+<!-- margin-sidebar -->
+    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
+        <nav id="TOC" role="doc-toc" class="toc-active">
+    <h2 id="toc-title">本页目录</h2>
+   
+  <ul>
+  <li><a href="#一先把概念钉死fsdp-切什么hsdp-多了什么" id="toc-一先把概念钉死fsdp-切什么hsdp-多了什么" class="nav-link active" data-scroll-target="#一先把概念钉死fsdp-切什么hsdp-多了什么">一、先把概念钉死：FSDP 切什么，HSDP 多了什么</a></li>
+  <li><a href="#二算例与假设全程一致不换口径" id="toc-二算例与假设全程一致不换口径" class="nav-link" data-scroll-target="#二算例与假设全程一致不换口径">二、算例与假设（全程一致，不换口径）</a></li>
+  <li><a href="#三每卡静态显存hsdp-贵多少一眼看清" id="toc-三每卡静态显存hsdp-贵多少一眼看清" class="nav-link" data-scroll-target="#三每卡静态显存hsdp-贵多少一眼看清">三、每卡静态显存：HSDP 贵多少，一眼看清</a></li>
+  <li><a href="#四每-step-通信量总量相近拓扑天差地别" id="toc-四每-step-通信量总量相近拓扑天差地别" class="nav-link" data-scroll-target="#四每-step-通信量总量相近拓扑天差地别">四、每 step 通信量：总量相近，拓扑天差地别</a></li>
+  <li><a href="#五选型决策表" id="toc-五选型决策表" class="nav-link" data-scroll-target="#五选型决策表">五、选型决策表</a></li>
+  <li><a href="#六敏感性分析模型变小结论立刻翻转" id="toc-六敏感性分析模型变小结论立刻翻转" class="nav-link" data-scroll-target="#六敏感性分析模型变小结论立刻翻转">六、敏感性分析：模型变小，结论立刻翻转</a></li>
+  <li><a href="#七代码长什么样二维-mesh-三行定拓扑" id="toc-七代码长什么样二维-mesh-三行定拓扑" class="nav-link" data-scroll-target="#七代码长什么样二维-mesh-三行定拓扑">七、代码长什么样：二维 mesh 三行定拓扑</a></li>
+  <li><a href="#八常见坑" id="toc-八常见坑" class="nav-link" data-scroll-target="#八常见坑">八、常见坑</a></li>
+  <li><a href="#九把账本变成决策流程四步走完再上机" id="toc-九把账本变成决策流程四步走完再上机" class="nav-link" data-scroll-target="#九把账本变成决策流程四步走完再上机">九、把账本变成决策流程：四步走完再上机</a></li>
+  <li><a href="#十总结" id="toc-十总结" class="nav-link" data-scroll-target="#十总结">十、总结</a></li>
+  <li><a href="#参考来源" id="toc-参考来源" class="nav-link" data-scroll-target="#参考来源">参考来源</a></li>
+  <li><a href="#动手复算与延伸" id="toc-动手复算与延伸" class="nav-link" data-scroll-target="#动手复算与延伸">动手复算与延伸</a></li>
+  <li><a href="#同系列深读" id="toc-同系列深读" class="nav-link" data-scroll-target="#同系列深读">同系列深读</a></li>
+  </ul>
+<div class="toc-actions"><ul><li><a href="https://github.com/hsthanb4/hpclearning/issues" class="toc-action"><i class="bi bi-github"></i>反馈问题</a></li></ul></div></nav>
+    </div>
+<!-- main -->
+<main class="content" id="quarto-document-content">
+
+
+<header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="../../articles/hsdp-vs-fsdp-128gpu-70b/index.html">大规模分布式训练</a></li><li class="breadcrumb-item"><a href="../../articles/hsdp-vs-fsdp-128gpu-70b/index.html">128 卡 HSDP vs FSDP (70B 全账本)</a></li></ol></nav>
+<div class="quarto-title">
+<h1 class="title">128卡 HSDP vs FSDP 怎么选？分布式训练显存与通信开销硬核对比（70B 算例全账本）</h1>
+</div>
+
+<div>
+  <div class="description">
+    70B、混合精度 AdamW、16 B/param 静态账：纯 FSDP 每卡 8.75GB，HSDP shard=16 每卡 70GB，shard=8 每卡 140GB 装不下。三者通信总量相近，HSDP 买的是拓扑、付的是显存。
+  </div>
+</div>
+
+
+<div class="quarto-title-meta">
+
+    
+    <div>
+    <div class="quarto-title-meta-heading">发布于</div>
+    <div class="quarto-title-meta-contents">
+      <p class="date">2026-12-31</p>
+    </div>
+  </div>
+  
+    
+  </div>
+  
+
+
+</header>
+
+
+<figure class="article-hero-figure figure">
+  <img src="images/02-hsdp-fsdp-cover.webp" alt="GPU 集群分片与复制拓扑网格示意，深色科技风无字图" width="1280" height="720" loading="eager" decoding="async" class="figure-img">
+</figure>
+<blockquote class="blockquote">
+<p>先说清口径：本文没有真机实测，不报吞吐、不报加速比。所有数字都是静态账本推导——给定参数量、精度和切分方式，任何人拿计算器都能复算。真实训练速度还取决于互联带宽、通信与计算的重叠程度、并行策略组合和实现细节，账本只能回答「显存装不装得下、每步要搬多少字节、这些字节走哪条链路」，这恰恰是选型时最先要算清的三件事。</p>
+</blockquote>
+<section id="一先把概念钉死fsdp-切什么hsdp-多了什么" class="level2">
+<h2 class="anchored" data-anchor-id="一先把概念钉死fsdp-切什么hsdp-多了什么">一、先把概念钉死：FSDP 切什么，HSDP 多了什么</h2>
+<p>PyTorch 官方对 FSDP2（<code>fully_shard</code>）的定义很干脆：它把参数、梯度和优化器状态切分到数据并行 worker 上，以通信为代价换显存。计算时并不直接用分片：前向之前先 all-gather 把分片参数拼回完整参数，前向算完（若 <code>reshard_after_forward=True</code>）释放完整参数、反向时再 all-gather 一次；反向算出完整梯度后，用 reduce-scatter 把梯度规约并切回分片；优化器只更新本卡负责的那一片，所以优化器状态天然也是分片的。</p>
+<p>HSDP（Hybrid Sharded Data Parallel，混合分片数据并行）不是另一套机制，而是 FSDP2 的二维 device mesh 形态。官方文档写明：mesh 为一维时参数全切分，placement 为 <code>(Shard(0),)</code>，这就是纯 FSDP；mesh 为二维时，参数沿第 1 维切分、沿第 0 维复制，placement 为 <code>(Replicate(), Shard(0))</code>，这就是 HSDP。翻译成人话：先把 128 张卡分成若干个 shard 组，组内像 FSDP 一样切分参数、梯度、优化器状态；组与组之间持有同一份分片的副本（replicate）。每个 shard 组里合起来是一份完整模型，不同组是完整模型的多个副本，各自吃不同的数据。</p>
+<p>通信原语的分工随之变成三段：</p>
+<ul>
+<li><strong>参数 all-gather</strong>：只在 shard 组内发生，前向一次、反向一次（<code>reshard_after_forward=True</code> 时）。</li>
+<li><strong>梯度 reduce-scatter</strong>：只在 shard 组内发生，反向结束后把完整梯度规约成梯度分片。</li>
+<li><strong>梯度 all-reduce</strong>：纯 FSDP 没有这一步；HSDP 需要在持有相同分片的 replica 组之间再做一次 all-reduce，让各副本的梯度分片一致，否则副本会越训越偏。</li>
+</ul>
+<p>这三段的分工，就是后面所有账目的骨架。记住一句话：<strong>HSDP 把 all-gather 和 reduce-scatter 关进 shard 组，只让体积小得多的梯度分片 all-reduce 跨组。</strong> 代价是显存——切分粒度从 128 变成组大小，每卡要多存几倍的静态状态。</p>
+</section>
+<section id="二算例与假设全程一致不换口径" class="level2">
+<h2 class="anchored" data-anchor-id="二算例与假设全程一致不换口径">二、算例与假设（全程一致，不换口径）</h2>
+<ul>
+<li>模型参数量 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi mathvariant="normal">Ψ</mi><mo>=</mo><mn>70</mn><mtext mathvariant="normal">B</mtext></mrow><annotation encoding="application/x-tex">\Psi = 70\text{B}</annotation></semantics></math>（700 亿）。</li>
+<li>混合精度 AdamW，静态状态每参数 16 字节，逐项如下：
+<ul>
+<li>BF16 参数：2 B/param</li>
+<li>BF16 梯度：2 B/param</li>
+<li>FP32 master 权重：4 B/param</li>
+<li>FP32 Adam 一阶矩 m：4 B/param</li>
+<li>FP32 Adam 二阶矩 v：4 B/param</li>
+<li>合计：2 + 2 + 4 + 4 + 4 = <strong>16 B/param</strong></li>
+</ul></li>
+<li>全模型静态总量：<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>70</mn><mo>×</mo><msup><mn>10</mn><mn>9</mn></msup><mo>×</mo><mn>16</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="normal"> B</mtext></mrow><mo>=</mo><mn>1120</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="normal"> GB</mtext></mrow></mrow><annotation encoding="application/x-tex">70 \times 10^9 \times 16\text{ B} = 1120\text{ GB}</annotation></semantics></math>（本文 GB 按 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mn>10</mn><mn>9</mn></msup><annotation encoding="application/x-tex">10^9</annotation></semantics></math> 字节计）。其中参数 140 GB、梯度 140 GB、优化器相关（master+m+v）840 GB。注意优化器占了静态总量的 75%，这是切分收益的大头。</li>
+<li>硬件拓扑假设：128 卡 = 16 个节点 × 每节点 8 卡，节点内 NVLink、节点间 IB/RoCE。这是讨论 HSDP 时最典型的拓扑，换拓扑结论要重算。</li>
+<li>激活显存<strong>不在</strong>本文静态账内：它随 micro-batch、序列长度、是否开 activation checkpointing、是否用序列并行等剧烈变化，无法给一个通用数字。静态账算完后，必须再给激活和临时缓冲留余量，这一点在选型表里会反复出现。</li>
+<li>通信账假设：参数 all-gather 走 BF16（140 GB 全量），梯度 reduce-scatter 与 all-reduce 走 BF16（140 GB 全量）。若把 <code>reduce_dtype</code> 设为 FP32 提升规约精度，梯度相关通信量翻倍，文中会单独标注。</li>
+</ul>
+</section>
+<section id="三每卡静态显存hsdp-贵多少一眼看清" class="level2">
+<h2 class="anchored" data-anchor-id="三每卡静态显存hsdp-贵多少一眼看清">三、每卡静态显存：HSDP 贵多少，一眼看清</h2>
+<p>每卡静态显存 = 1120 GB ÷ shard 组大小。replicate 数不进入分母——复制不省显存，这正是 HSDP 的代价所在。</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>方案</th>
+<th>切分</th>
+<th>BF16 参数</th>
+<th>BF16 梯度</th>
+<th>FP32 master+m+v</th>
+<th>每卡静态合计</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>纯 FSDP</td>
+<td>shard=128</td>
+<td>140/128=1.09 GB</td>
+<td>1.09 GB</td>
+<td>840/128=6.56 GB</td>
+<td><strong>8.75 GB</strong></td>
+</tr>
+<tr class="even">
+<td>HSDP-A</td>
+<td>shard=8 × replicate=16</td>
+<td>140/8=17.50 GB</td>
+<td>17.50 GB</td>
+<td>840/8=105.00 GB</td>
+<td><strong>140.00 GB</strong></td>
+</tr>
+<tr class="odd">
+<td>HSDP-B</td>
+<td>shard=16 × replicate=8</td>
+<td>140/16=8.75 GB</td>
+<td>8.75 GB</td>
+<td>840/16=52.50 GB</td>
+<td><strong>70.00 GB</strong></td>
+</tr>
+</tbody>
+</table>
+<p>三个结论直接从表里读出来：</p>
+<p>第一，纯 FSDP 的静态显存小到几乎可以忽略（8.75 GB），70B 模型在 128 卡上纯 FSDP 时，显存压力几乎全部来自动态部分——激活、all-gather 出来的完整参数临时缓冲、通信缓冲。这也是为什么纯 FSDP 场景下优化重点通常是激活重算策略和预取调度，而不是静态状态。</p>
+<p>第二，HSDP-A（shard=8）在本算例下<strong>静态状态本身就装不下</strong>：140 GB 超过当前主流单卡显存量级，还没算激活。这不是 HSDP 的错，而是 70B×16 B/param 的静态总量太大，shard=8 的切分倍数不够。若想用 shard=8，需要更小的模型、更省的优化器（如 8-bit 优化器或 Adafactor 类方案会改变 12 B/param 那一项）、或叠加其他并行维度。账本的价值就在这里——选型前先算这一步，能省掉上机才发现 OOM 的一轮。</p>
+<p>第三，HSDP-B（shard=16）每卡静态 70 GB，处在「装得下但余量紧张」的区间：留给激活和临时缓冲的空间不多，大概率要配合 activation checkpointing 和较小的 micro-batch。也就是说，shard 从 8 提到 16，显存减半，但 shard 组从「恰好一个节点」变成「跨两个节点」，通信拓扑的便宜也打了折——这正是下一节的账。</p>
+</section>
+<section id="四每-step-通信量总量相近拓扑天差地别" class="level2">
+<h2 class="anchored" data-anchor-id="四每-step-通信量总量相近拓扑天差地别">四、每 step 通信量：总量相近，拓扑天差地别</h2>
+<p>先给公式。设 shard 组大小为 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>S</mi><annotation encoding="application/x-tex">S</annotation></semantics></math>、replicate 组大小为 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>R</mi><annotation encoding="application/x-tex">R</annotation></semantics></math>（<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>S</mi><mo>×</mo><mi>R</mi><mo>=</mo><mn>128</mn></mrow><annotation encoding="application/x-tex">S \times R = 128</annotation></semantics></math>），参数全量字节 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>P</mi><mo>=</mo><mn>140</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="normal"> GB</mtext></mrow></mrow><annotation encoding="application/x-tex">P=140\text{ GB}</annotation></semantics></math>，梯度全量字节 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>G</mi><mo>=</mo><mn>140</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="normal"> GB</mtext></mrow></mrow><annotation encoding="application/x-tex">G=140\text{ GB}</annotation></semantics></math>。Ring 拓扑下，all-gather 与 reduce-scatter 每卡搬运量为 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false" form="prefix">(</mo><mi>N</mi><mo>−</mo><mn>1</mn><mo stretchy="false" form="postfix">)</mo><mi>/</mi><mi>N</mi></mrow><annotation encoding="application/x-tex">(N-1)/N</annotation></semantics></math> 倍全量数据，all-reduce 为 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>2</mn><mo stretchy="false" form="prefix">(</mo><mi>N</mi><mo>−</mo><mn>1</mn><mo stretchy="false" form="postfix">)</mo><mi>/</mi><mi>N</mi></mrow><annotation encoding="application/x-tex">2(N-1)/N</annotation></semantics></math> 倍。于是每卡每 step（<code>reshard_after_forward=True</code>）：</p>
+<ul>
+<li>参数 all-gather：<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>2</mn><mo>×</mo><mi>P</mi><mo>×</mo><mo stretchy="false" form="prefix">(</mo><mi>S</mi><mo>−</mo><mn>1</mn><mo stretchy="false" form="postfix">)</mo><mi>/</mi><mi>S</mi></mrow><annotation encoding="application/x-tex">2 \times P \times (S-1)/S</annotation></semantics></math>（前向、反向各一次）</li>
+<li>梯度 reduce-scatter：<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>G</mi><mo>×</mo><mo stretchy="false" form="prefix">(</mo><mi>S</mi><mo>−</mo><mn>1</mn><mo stretchy="false" form="postfix">)</mo><mi>/</mi><mi>S</mi></mrow><annotation encoding="application/x-tex">G \times (S-1)/S</annotation></semantics></math></li>
+<li>跨 replica 梯度 all-reduce：<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>2</mn><mo>×</mo><mo stretchy="false" form="prefix">(</mo><mi>G</mi><mi>/</mi><mi>S</mi><mo stretchy="false" form="postfix">)</mo><mo>×</mo><mo stretchy="false" form="prefix">(</mo><mi>R</mi><mo>−</mo><mn>1</mn><mo stretchy="false" form="postfix">)</mo><mi>/</mi><mi>R</mi></mrow><annotation encoding="application/x-tex">2 \times (G/S) \times (R-1)/R</annotation></semantics></math>（注意 all-reduce 的对象只是梯度分片，体积是 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>G</mi><mi>/</mi><mi>S</mi></mrow><annotation encoding="application/x-tex">G/S</annotation></semantics></math>）</li>
+</ul>
+<p>代入数值（单位 GB/卡/step）：</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>方案</th>
+<th>all-gather×2</th>
+<th>reduce-scatter</th>
+<th>跨组 all-reduce</th>
+<th>合计</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>纯 FSDP（S=128）</td>
+<td>2×140×127/128=277.81</td>
+<td>140×127/128=138.91</td>
+<td>0</td>
+<td><strong>416.72</strong></td>
+</tr>
+<tr class="even">
+<td>HSDP-A（S=8,R=16）</td>
+<td>2×140×7/8=245.00</td>
+<td>140×7/8=122.50</td>
+<td>2×(140/8)×15/16=32.81</td>
+<td><strong>400.31</strong></td>
+</tr>
+<tr class="odd">
+<td>HSDP-B（S=16,R=8）</td>
+<td>2×140×15/16=262.50</td>
+<td>140×15/16=131.25</td>
+<td>2×(140/16)×7/8=15.31</td>
+<td><strong>409.06</strong></td>
+</tr>
+</tbody>
+</table>
+<p>最容易误读的一点：<strong>三者的通信总量只差百分之几</strong>。HSDP 不是靠「少搬字节」取胜的——all-gather 的 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false" form="prefix">(</mo><mi>S</mi><mo>−</mo><mn>1</mn><mo stretchy="false" form="postfix">)</mo><mi>/</mi><mi>S</mi></mrow><annotation encoding="application/x-tex">(S-1)/S</annotation></semantics></math> 因子在 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>S</mi><mo>=</mo><mn>8</mn></mrow><annotation encoding="application/x-tex">S=8</annotation></semantics></math> 时是 0.875、<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>S</mi><mo>=</mo><mn>128</mn></mrow><annotation encoding="application/x-tex">S=128</annotation></semantics></math> 时是 0.992，省下的量很有限，还要再付跨组 all-reduce。HSDP 真正买到的是<strong>字节走哪条链路</strong>：</p>
+<ul>
+<li>纯 FSDP 的 shard 组就是全部 128 卡，跨 16 个节点。277.81 GB 的参数 all-gather 和 138.91 GB 的 reduce-scatter 全部要在包含节点间链路的集合通信里完成（具体多少字节实际穿越节点间链路取决于 ring 排序与算法实现，但集合通信的参与者横跨全部节点、受最慢链路约束这一点不变）。</li>
+<li>HSDP-A 的 shard 组恰好是一个节点的 8 张卡：245+122.5=367.5 GB 的 all-gather/reduce-scatter 全部关在节点内 NVLink 上；真正跨节点的只有 32.81 GB 的梯度分片 all-reduce。跨节点字节量比纯 FSDP 的跨节点集合通信规模小一个量级。</li>
+<li>HSDP-B 的 shard 组 16 卡跨 2 个节点，all-gather/reduce-scatter 需要跨一跳节点间链路，但只涉及相邻两节点；跨全网的只有 15.31 GB 的 all-reduce。它是显存与拓扑之间的折中点。</li>
+</ul>
+<p>所以 HSDP 的本质是<strong>用显存换通信拓扑</strong>：多存几倍静态状态，把高频、大体积的参数拼装和梯度规约限制在高速互联域内，只让小体积的梯度分片同步走慢速链路。节点间带宽越是瓶颈（例如 IB 带宽相对 NVLink 差一个量级、或跨机房/跨可用区组网），这笔交换越划算；反之若全网互联都很强（如大规模 NVLink 域覆盖全部 128 卡），纯 FSDP 的显存优势就更香，HSDP 的复制纯属浪费。</p>
+<p>两个口径提醒。其一，若 <code>reduce_dtype=torch.float32</code>，梯度全量从 140 GB 变 280 GB：reduce-scatter 与跨组 all-reduce 全部翻倍，纯 FSDP 合计变为 277.81+277.81=555.63 GB，HSDP-A 变为 245+245+65.63=555.63 GB——总量再次接近，拓扑差异不变。其二，上表是「每卡搬运字节」的逻辑量，不等于耗时：all-gather 可以和计算重叠（FSDP2 支持隐式/显式预取），暴露在关键路径上的只是没藏住的那部分。账本告诉你压力在哪，耗时必须上机测。</p>
+</section>
+<section id="五选型决策表" class="level2">
+<h2 class="anchored" data-anchor-id="五选型决策表">五、选型决策表</h2>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>判断维度</th>
+<th>倾向纯 FSDP</th>
+<th>倾向 HSDP</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>模型静态总量 vs 单卡显存</td>
+<td>静态总量/节点内卡数 &gt; 单卡可用显存（如本例 shard=8 需 140 GB），切不够就只能全切</td>
+<td>静态总量/节点内卡数后仍有激活余量，复制得起</td>
+</tr>
+<tr class="even">
+<td>节点间互联</td>
+<td>IB/RoCE 带宽充足、或大 NVLink 域覆盖全网</td>
+<td>节点间带宽明显弱于节点内，all-gather 跨节点成瓶颈</td>
+</tr>
+<tr class="odd">
+<td>节点数与规模</td>
+<td>节点少（如 ≤4 节点），跨节点集合通信规模有限</td>
+<td>节点多（本例 16 节点），纯 FSDP 集合通信横跨全网</td>
+</tr>
+<tr class="even">
+<td>激活占比</td>
+<td>激活吃紧（长序列、大 micro-batch），显存要全留给激活</td>
+<td>激活可控（checkpointing 后余量足），有闲置显存可换拓扑</td>
+</tr>
+<tr class="odd">
+<td>梯度累积步数</td>
+<td>累积步数大时梯度同步被摊薄，HSDP 的跨组优势变小（见下节）</td>
+<td>无累积或累积小，每 step 都付全额同步</td>
+</tr>
+<tr class="even">
+<td>与其他并行组合</td>
+<td>已叠 TP/PP/CP 时数据并行维度变小，纯切分即可</td>
+<td>数据并行维度仍大，且 mesh 维度能干净地映射到物理拓扑</td>
+</tr>
+</tbody>
+</table>
+<p>一句话版：<strong>先算静态账确认 shard 组最小能切到多少，再看这个组能不能塞进高速互联域；塞得进且显存有余，HSDP；塞不进或互联本身够强，纯 FSDP。</strong></p>
+</section>
+<section id="六敏感性分析模型变小结论立刻翻转" class="level2">
+<h2 class="anchored" data-anchor-id="六敏感性分析模型变小结论立刻翻转">六、敏感性分析：模型变小，结论立刻翻转</h2>
+<p>上面的结论强依赖 70B 这个规模。把同一套 16 B/param 口径套到不同参数量上，每卡静态显存（GB）如下，算法不变，仍是 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi mathvariant="normal">Ψ</mi><mo>×</mo><mn>16</mn><mo>÷</mo><mi>S</mi></mrow><annotation encoding="application/x-tex">\Psi \times 16 \div S</annotation></semantics></math>：</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th>参数量 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="normal">Ψ</mi><annotation encoding="application/x-tex">\Psi</annotation></semantics></math></th>
+<th style="text-align: right;">静态总量</th>
+<th style="text-align: right;">shard=8</th>
+<th style="text-align: right;">shard=16</th>
+<th style="text-align: right;">shard=128</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>7B</td>
+<td style="text-align: right;">112 GB</td>
+<td style="text-align: right;">14.00</td>
+<td style="text-align: right;">7.00</td>
+<td style="text-align: right;">0.88</td>
+</tr>
+<tr class="even">
+<td>13B</td>
+<td style="text-align: right;">208 GB</td>
+<td style="text-align: right;">26.00</td>
+<td style="text-align: right;">13.00</td>
+<td style="text-align: right;">1.63</td>
+</tr>
+<tr class="odd">
+<td>32B</td>
+<td style="text-align: right;">512 GB</td>
+<td style="text-align: right;">64.00</td>
+<td style="text-align: right;">32.00</td>
+<td style="text-align: right;">4.00</td>
+</tr>
+<tr class="even">
+<td>70B</td>
+<td style="text-align: right;">1120 GB</td>
+<td style="text-align: right;">140.00</td>
+<td style="text-align: right;">70.00</td>
+<td style="text-align: right;">8.75</td>
+</tr>
+</tbody>
+</table>
+<p>读法很直接：7B、13B 量级在 128 卡上用 shard=8 的 HSDP，每卡静态只有 14–26 GB，激活余量充足，此时把 all-gather 和 reduce-scatter 全部关进节点内、跨节点只走梯度分片 all-reduce，是非常舒服的配置，纯 FSDP 省下的那点显存根本用不上，反而要付集合通信横跨全网的代价。32B 是临界区：shard=8 静态 64 GB，装得下但激活余量被压缩，要认真算 micro-batch 与 checkpointing；shard=16 静态 32 GB 则宽松得多，代价是 shard 组跨两个节点。70B 如前文所述，shard=8 直接出局，只能在 shard=16 的 HSDP 与纯 FSDP 之间选。再往上到百 B 以上且不叠加张量并行、流水线并行时，数据并行维度往往被迫全切分，HSDP 的复制空间会被静态总量吃光——这也是为什么超大模型训练通常是多维并行组合，而不是单靠数据并行切分硬扛。</p>
+<p>还有一个常被忽略的变量：优化器口径。16 B/param 里优化器相关占 12 B，若换用更省状态的优化器或把 master 权重、矩估计做低精度存储，这一项会显著缩小，静态总量随之下降，HSDP 可行的参数量上限同步上移；反之若梯度也用 FP32 存储（4 B/param），静态变成 18 B/param，70B 总量涨到 1260 GB，shard=16 每卡 78.75 GB，基本把激活空间挤没。算账时先确认自己训练框架的真实口径，再套公式，不要拿别人的 16 B 直接套自己的配置。</p>
+</section>
+<section id="七代码长什么样二维-mesh-三行定拓扑" class="level2">
+<h2 class="anchored" data-anchor-id="七代码长什么样二维-mesh-三行定拓扑">七、代码长什么样：二维 mesh 三行定拓扑</h2>
+<p>FSDP2 下从纯 FSDP 切到 HSDP，改动集中在 device mesh 的构造，模型代码和训练循环基本不动。以 shard=16×replicate=8 为例（维度顺序务必与前文坑四对照：第 0 维 replicate、第 1 维 shard）：</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> torch.distributed.device_mesh <span class="im">import</span> init_device_mesh</span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> torch.distributed.fsdp <span class="im">import</span> fully_shard, MixedPrecisionPolicy</span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> torch</span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a><span class="co"># 128 卡 = replicate 8 组 × shard 16 卡；mesh 形状 (replicate, shard)</span></span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>mesh <span class="op">=</span> init_device_mesh(<span class="st">"cuda"</span>, (<span class="dv">8</span>, <span class="dv">16</span>), mesh_dim_names<span class="op">=</span>(<span class="st">"replicate"</span>, <span class="st">"shard"</span>))</span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>mp <span class="op">=</span> MixedPrecisionPolicy(param_dtype<span class="op">=</span>torch.bfloat16,</span>
+<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>                          reduce_dtype<span class="op">=</span>torch.bfloat16)  <span class="co"># 与本文账本口径一致</span></span>
+<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> layer <span class="kw">in</span> model.layers:</span>
+<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a>    fully_shard(layer, mesh<span class="op">=</span>mesh, mp_policy<span class="op">=</span>mp, reshard_after_forward<span class="op">=</span><span class="va">True</span>)</span>
+<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a>fully_shard(model, mesh<span class="op">=</span>mesh, mp_policy<span class="op">=</span>mp, reshard_after_forward<span class="op">=</span><span class="va">True</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<p>纯 FSDP 则是把 mesh 换成一维 <code>(128,)</code>，其余不变。两个实操提醒：其一，逐层 <code>fully_shard</code> 的粒度决定 all-gather 的单元大小，单元太小则集合通信次数多、启动开销占比高，单元太大则临时缓冲峰值高、重叠窗口粗，通常以 Transformer block 为单元是稳妥起点。其二，上机前先打印 mesh 两个维度的 rank 分组，确认 shard 组的 16 张卡落在预期的两个相邻节点上——rank 编号与物理节点的映射由启动方式决定，账本里「shard 组在节点内」的前提需要靠这一步核实，而不是靠假设。</p>
+</section>
+<section id="八常见坑" class="level2">
+<h2 class="anchored" data-anchor-id="八常见坑">八、常见坑</h2>
+<p><strong>坑一：FSDP1 与 FSDP2 不是同一个东西。</strong> FSDP1 是 <code>FullyShardedDataParallel</code> 包装类，用 flat parameter 把一组张量拍平拼接后切分，sharding strategy 有 <code>FULL_SHARD</code>、<code>SHARD_GRAD_OP</code>、<code>HYBRID_SHARD</code> 等枚举；FSDP2 是 <code>fully_shard</code> 函数，基于 DTensor 做逐参数 dim-0 切分，HSDP 通过二维 device mesh 表达。官方教程已标注 FSDP1 deprecated，新项目应直接用 FSDP2；老代码迁移时，FSDP1 的 <code>HYBRID_SHARD</code> 对应 FSDP2 的二维 mesh + <code>reshard_after_forward=True</code>，<code>_HYBRID_SHARD_ZERO2</code> 对应二维 mesh + <code>reshard_after_forward=False</code>。网上很多「HSDP 教程」写的是 FSDP1 的 <code>sharding_strategy</code> 枚举，照抄到 FSDP2 会对不上。</p>
+<p><strong>坑二：梯度累积摊薄的是梯度同步，不是参数 all-gather。</strong> 累积 K 个 micro-batch 才同步一次梯度时，reduce-scatter 与跨组 all-reduce 的每 step 成本约除以 K（前提是正确使用 no-sync 语义跳过中间同步）；但每个 micro-batch 的前向、反向都要 all-gather 参数，这部分一分不少。所以累积步数越大，通信账里 all-gather 占比越高，HSDP「把梯度同步赶出慢链路」的收益相对缩水，选型权重应向显存倾斜。反过来，无累积、大 batch 时每步全额付梯度同步，HSDP 的拓扑收益最完整。</p>
+<p><strong>坑三：<code>reshard_after_forward</code> 是显存与通信的直接兑换。</strong> 设为 True：前向后释放完整参数，反向再 all-gather 一次（本文账本即此口径，all-gather 共 2 次）；设为 False：完整参数留在显存里直到反向，省掉反向那次 all-gather（本例纯 FSDP 可省 138.91 GB/卡/step 的搬运），代价是前向与反向之间要多驻留一份完整参数——注意 FSDP 是逐层（逐 <code>fully_shard</code> 单元）all-gather 的，驻留量取决于单元划分粒度，不是整个模型 140 GB 同时驻留，但量级上仍是显存大户。显存宽裕、通信紧张时 False 划算；显存紧张时 True 是默认正解。官方文档还支持传整数，表示前向后 reshard 到指定大小的组，是两者之间的中间档。</p>
+<p><strong>坑四：mesh 维度顺序写反，拓扑全错。</strong> HSDP 的 placement 是 <code>(Replicate(), Shard(0))</code>，即 mesh 第 0 维是 replicate、第 1 维是 shard。构造 device mesh 时若把维度大小写反（比如本想 shard=8×replicate=16，却写成 replicate=8×shard=16），程序不会报错，显存和通信却全按另一个方案走，还可能把 shard 组摊到跨节点的位置上。写完 mesh 先打印每维的 process group 成员，核对 shard 组是否落在同一节点内，再开训。</p>
+<p><strong>坑五：拿静态账当总显存。</strong> 本文 8.75/70/140 GB 只是参数+梯度+优化器的驻留量。激活、all-gather 临时缓冲、通信工作区、显存碎片都要另算。纯 FSDP 静态只有 8.75 GB 却依然 OOM 的案例，几乎都是激活或临时缓冲爆的；反过来 HSDP-B 静态 70 GB「装得下」，加上激活可能就装不下。静态账是选型的第一道门，不是全部。</p>
+</section>
+<section id="九把账本变成决策流程四步走完再上机" class="level2">
+<h2 class="anchored" data-anchor-id="九把账本变成决策流程四步走完再上机">九、把账本变成决策流程：四步走完再上机</h2>
+<p>把前文压缩成可执行顺序，任何规模的集群都能套。第一步，定口径：确认参数量、参数与梯度精度、优化器状态字节数，算出每参数静态字节与静态总量，这一步错了后面全错。第二步，定 shard 下限：用单卡显存减去激活与临时缓冲的预留（预留多少取决于序列长度、micro-batch 与是否开 checkpointing，没有通用值，必须按自己的配置估），静态总量除以可用显存，向上取整到能整除总卡数的 shard 大小——这就是显存允许的最小 shard 组。第三步，对拓扑：看这个最小 shard 组能不能塞进高速互联域，塞得进就用 HSDP 并把 replicate 维度摊到慢速链路上，塞不进则比较「加大 shard 跨节点」与「纯 FSDP 全切」哪边跨慢链路的字节更少，公式都在第四节，代入自己的 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>S</mi><annotation encoding="application/x-tex">S</annotation></semantics></math>、<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>R</mi><annotation encoding="application/x-tex">R</annotation></semantics></math> 即可。第四步，上机验证三件事：打印 mesh 分组核对物理映射、看显存峰值与静态账的差额是否与激活预留吻合、用 profiler 看 all-gather 是否被计算藏住。账本负责排除明显错误的方向，profiler 负责在可行方向里抠最后的百分比，两者不能互相替代。尤其要避免的顺序是先上机跑、爆显存或慢了再回头猜原因——128 卡一轮试错的成本，远高于十分钟手算。</p>
+</section>
+<section id="十总结" class="level2">
+<h2 class="anchored" data-anchor-id="十总结">十、总结</h2>
+<p>128 卡、70B、混合精度 AdamW 这组参数下：纯 FSDP 每卡静态 8.75 GB、每 step 每卡搬运约 416.72 GB 且集合通信横跨 16 节点；HSDP shard=8×replicate=16 静态 140 GB 装不下、但跨节点流量只剩 32.81 GB；HSDP shard=16×replicate=8 静态 70 GB 勉强装下、跨全网流量 15.31 GB。三者通信总量相差无几，HSDP 买的是拓扑、付的是显存。选型顺序永远是：先算静态账定 shard 下限，再看 shard 组与物理拓扑的映射，最后才轮到上机测重叠效率。</p>
+</section>
+<section id="参考来源" class="level2">
+<h2 class="anchored" data-anchor-id="参考来源">参考来源</h2>
+<ul>
+<li>PyTorch 官方文档 <code>torch.distributed.fsdp.fully_shard</code>（FSDP2 定义、mesh 一维/二维与 placement、all-gather/reduce-scatter 流程、<code>reshard_after_forward</code> 语义）：<a href="https://docs.pytorch.org/docs/2.7/distributed.fsdp.fully_shard.html" class="uri">https://docs.pytorch.org/docs/2.7/distributed.fsdp.fully_shard.html</a></li>
+<li>PyTorch 官方教程 <em>Getting Started with Fully Sharded Data Parallel (FSDP2)</em>（FSDP1 deprecated、FSDP1 sharding strategy 与 FSDP2 对应关系、<code>reduce_dtype</code> 说明）：<a href="https://docs.pytorch.org/tutorials/intermediate/FSDP_tutorial.html" class="uri">https://docs.pytorch.org/tutorials/intermediate/FSDP_tutorial.html</a></li>
+</ul>
+</section>
+<section id="动手复算与延伸" class="level2">
+<h2 class="anchored" data-anchor-id="动手复算与延伸">动手复算与延伸</h2>
+<p>先别急着收藏吃灰：打开站内免费的 <a href="../../tools/memory-calculator.html?lang=zh">5D 显存计算器</a> 与 <a href="../../tools/workbench.html?lang=zh">集群架构工作台</a>，把本文的 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi mathvariant="normal">Ψ</mi><annotation encoding="application/x-tex">\Psi</annotation></semantics></math>、<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>S</mi><annotation encoding="application/x-tex">S</annotation></semantics></math>、<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>R</mi><annotation encoding="application/x-tex">R</annotation></semantics></math> 换成你自己的配置复算一遍，数字对上了再往下看。站内共有 <a href="../../index.html">108 节实战课</a>、<a href="../../interview/index.html">197 道大厂真题</a> 和 <a href="../../tools/index.html?lang=zh">6 套免费工具</a>，核心公开课免费；若想把分布式训练与通信账本系统补齐，可继续查看 <a href="../../train/lesson22_ulysses_hsdp_comm.html">训练系统第 22 课：Ulysses 与 HSDP 通信过程</a> 及 16 篇 VIP 深度内容。这里只说明覆盖范围，不承诺学习或收益结果。</p>
+</section>
+<section id="同系列深读" class="level2">
+<h2 class="anchored" data-anchor-id="同系列深读">同系列深读</h2>
+<ul>
+<li><a href="../deepseek-v3-mla-kv-cache/">DeepSeek-V3 MLA 压缩 KV Cache 显存：相对 MHA 约 56.9 倍、相对 GQA-8 约 3.56 倍，数学原理与推理优化工程坑</a></li>
+<li><a href="../h100-b200-roofline-flashattention/">H100 vs B200 Roofline 拐点怎么算？FlashAttention 为什么快在显存带宽而非算力——BF16/FP8 算术强度与 IO 复杂度全解析</a></li>
+<li><a href="../vllm-pagedattention-prefix-caching/">vLLM PagedAttention 与 Prefix Caching：到底省多少显存、何时有效——可复现压测方法与静态账本</a></li>
+<li><a href="../fp8-nvfp4-quantization/">FP8 的 E4M3 和 E5M2 怎么选？NVFP4 比 FP8 再省多少——量化误差与精度对齐实战</a></li>
+<li><a href="../vllm-vs-sglang-oom-ttft/">vLLM vs SGLang 生产级 OOM 与 TTFT 尖刺排错手册（H100/B200 参数对照）</a></li>
+</ul>
+
+
+</section>
+
+</main> <!-- /main -->
+<style>
+/* ==========================================================================
+   HPC & AI Infra Interview VIP Paywall & Unlock System
+   Design System Matching Anthropic / Linear Aesthetics
+   ========================================================================== */
+
+/* 1. VIP Top Status Bar */
+.vip-top-banner {
+  margin: 2.8rem 0 1.5rem 0;
+  padding: 1rem 1.25rem;
+  border-radius: var(--card-radius, 12px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  box-shadow: 0 4px 20px -2px rgba(217, 119, 6, 0.12);
+}
+
+.vip-top-banner.locked {
+  background: linear-gradient(135deg, rgba(254, 243, 199, 0.6) 0%, rgba(253, 230, 138, 0.4) 100%);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+body.quarto-dark .vip-top-banner.locked {
+  background: linear-gradient(135deg, rgba(120, 53, 15, 0.25) 0%, rgba(180, 83, 9, 0.15) 100%);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+}
+
+.vip-top-banner.unlocked {
+  background: linear-gradient(135deg, rgba(220, 252, 231, 0.7) 0%, rgba(187, 247, 208, 0.4) 100%);
+  border: 1px solid rgba(34, 197, 94, 0.4);
+  box-shadow: 0 4px 20px -2px rgba(34, 197, 94, 0.12);
+}
+
+body.quarto-dark .vip-top-banner.unlocked {
+  background: linear-gradient(135deg, rgba(20, 83, 45, 0.3) 0%, rgba(22, 101, 52, 0.2) 100%);
+  border: 1px solid rgba(34, 197, 94, 0.3);
+}
+
+.vip-banner-left {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+}
+
+.vip-banner-icon {
+  font-size: 1.5rem;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vip-banner-text {
+  display: flex;
+  flex-direction: column;
+}
+
+.vip-banner-title {
+  font-weight: 700;
+  font-size: 0.98rem;
+  color: var(--text-strong, #0f172a);
+}
+
+.vip-banner-desc {
+  font-size: 0.82rem;
+  color: var(--text-muted, #64748b);
+  margin-top: 0.15rem;
+}
+
+.vip-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+/* 2. VIP Action Buttons */
+.vip-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  padding: 0.45rem 0.95rem;
+  border-radius: 8px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-decoration: none !important;
+  cursor: pointer;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  border: none;
+  white-space: nowrap;
+}
+
+.vip-btn-primary {
+  background: linear-gradient(135deg, #d97706 0%, #b45309 100%);
+  color: #ffffff !important;
+  box-shadow: 0 2px 8px rgba(217, 119, 6, 0.3);
+}
+
+.vip-btn-primary:hover {
+  background: linear-gradient(135deg, #b45309 0%, #92400e 100%);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(217, 119, 6, 0.4);
+}
+
+.vip-btn-outline {
+  background: rgba(255, 255, 255, 0.8);
+  color: #b45309 !important;
+  border: 1px solid rgba(217, 119, 6, 0.4);
+}
+
+body.quarto-dark .vip-btn-outline {
+  background: rgba(30, 41, 59, 0.8);
+  color: #fbbf24 !important;
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
+.vip-btn-outline:hover {
+  background: rgba(254, 243, 199, 0.9);
+  transform: translateY(-1px);
+}
+
+body.quarto-dark .vip-btn-outline:hover {
+  background: rgba(45, 55, 72, 0.9);
+}
+
+.vip-btn-success {
+  background: #16a34a;
+  color: #ffffff !important;
+}
+
+.vip-btn-success:hover {
+  background: #15803d;
+}
+
+/* 3. Inline Locked Card */
+.vip-locked-container {
+  margin: 1.25rem 0;
+  position: relative;
+}
+
+.vip-lock-card {
+  padding: 1.25rem 1.5rem;
+  border-radius: var(--card-radius, 12px);
+  background: linear-gradient(145deg, rgba(254, 252, 232, 0.7) 0%, rgba(254, 243, 199, 0.4) 100%);
+  border: 1px dashed rgba(217, 119, 6, 0.45);
+  box-shadow: var(--shadow-sm, 0 1px 3px rgba(0,0,0,0.04));
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  transition: all 0.3s ease;
+}
+
+body.quarto-dark .vip-lock-card {
+  background: linear-gradient(145deg, rgba(26, 32, 44, 0.8) 0%, rgba(45, 55, 72, 0.4) 100%);
+  border-color: rgba(245, 158, 11, 0.3);
+}
+
+.vip-lock-card-header {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-weight: 700;
+  font-size: 0.96rem;
+  color: #b45309;
+}
+
+body.quarto-dark .vip-lock-card-header {
+  color: #fbbf24;
+}
+
+.vip-lock-card-desc {
+  font-size: 0.86rem;
+  color: var(--text-muted, #64748b);
+  line-height: 1.5;
+  margin: 0;
+}
+
+.vip-lock-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  margin-top: 0.25rem;
+}
+
+/* Free preview figure kept outside the lock */
+.vip-free-preview {
+  margin: 1.25rem 0 0.75rem;
+  padding: 12px 14px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-light, #e2e8f0);
+  background: var(--bg-surface, #ffffff);
+}
+.vip-free-preview-label {
+  margin: 0 0 8px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--text-muted, #64748b);
+}
+body.quarto-dark .vip-free-preview {
+  background: var(--bg-surface, #1e293b);
+  border-color: var(--border-light, #334155);
+}
+
+/* Decrypted content fade in */
+.vip-decrypted-content {
+  animation: vipFadeIn 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes vipFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* 4. VIP Activation Modal */
+.vip-modal-backdrop {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(15, 23, 42, 0.65);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 999999;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease;
+  padding: 1rem;
+}
+
+.vip-modal-backdrop.active {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.vip-modal {
+  background: var(--bg-surface, #ffffff);
+  border-radius: 16px;
+  width: 100%;
+  max-width: 480px;
+  padding: 1.75rem;
+  box-shadow: 0 20px 40px -8px rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--border-light, rgba(15, 23, 42, 0.1));
+  position: relative;
+  transform: scale(0.95);
+  transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.vip-modal-backdrop.active .vip-modal {
+  transform: scale(1);
+}
+
+.vip-modal-close {
+  position: absolute;
+  top: 1rem;
+  right: 1.25rem;
+  background: none;
+  border: none;
+  font-size: 1.4rem;
+  cursor: pointer;
+  color: var(--text-muted, #64748b);
+  transition: color 0.2s;
+  line-height: 1;
+}
+
+.vip-modal-close:hover {
+  color: var(--text-strong, #0f172a);
+}
+
+.vip-modal-header {
+  margin-bottom: 1.25rem;
+}
+
+.vip-modal-title {
+  font-size: 1.25rem;
+  font-weight: 800;
+  color: var(--text-strong, #0f172a);
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.vip-modal-subtitle {
+  font-size: 0.85rem;
+  color: var(--text-muted, #64748b);
+  margin-top: 0.35rem;
+}
+
+.vip-input-group {
+  margin-bottom: 1.25rem;
+}
+
+.vip-input-label {
+  display: block;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-main, #1e293b);
+  margin-bottom: 0.4rem;
+}
+
+.vip-input {
+  width: 100%;
+  padding: 0.75rem 0.95rem;
+  font-family: var(--font-mono, monospace);
+  font-size: 0.95rem;
+  border-radius: 8px;
+  border: 1.5px solid var(--border-light, #cbd5e1);
+  background: var(--bg-main, #fafaf7);
+  color: var(--text-strong, #0f172a);
+  transition: border-color 0.2s, box-shadow 0.2s;
+  outline: none;
+}
+
+.vip-input:focus {
+  border-color: #d97706;
+  box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.2);
+}
+
+.vip-modal-alert {
+  padding: 0.65rem 0.85rem;
+  border-radius: 8px;
+  font-size: 0.82rem;
+  margin-bottom: 1rem;
+  display: none;
+}
+
+.vip-modal-alert.error {
+  display: block;
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  color: #dc2626;
+}
+
+.vip-modal-alert.success {
+  display: block;
+  background: rgba(34, 197, 94, 0.1);
+  border: 1px solid rgba(34, 197, 94, 0.3);
+  color: #16a34a;
+}
+
+.vip-modal-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.vip-modal-footer-hint {
+  font-size: 0.8rem;
+  color: var(--text-muted, #64748b);
+  text-align: center;
+  border-top: 1px solid var(--border-light, #e2e8f0);
+  padding-top: 0.85rem;
+  margin-top: 0.25rem;
+}
+
+.vip-modal-footer-hint a {
+  color: #d97706;
+  text-decoration: underline;
+  font-weight: 600;
+}
+
+/* Toast message */
+.vip-toast {
+  position: fixed;
+  bottom: 2rem;
+  right: 2rem;
+  background: #0f172a;
+  color: #ffffff;
+  padding: 0.85rem 1.25rem;
+  border-radius: 10px;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.25);
+  font-size: 0.88rem;
+  z-index: 1000000;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  opacity: 0;
+  transform: translateY(20px);
+  transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  pointer-events: none;
+}
+
+.vip-toast.show {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* Module-Level Full Lock Card */
+.vip-module-lock-card {
+  padding: 2.25rem 2rem;
+  text-align: center;
+  background: linear-gradient(145deg, rgba(254, 252, 232, 0.9) 0%, rgba(254, 243, 199, 0.6) 100%);
+  border: 1.5px solid rgba(217, 119, 6, 0.4);
+  border-radius: 16px;
+  box-shadow: 0 10px 30px -4px rgba(217, 119, 6, 0.15);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.25rem;
+  margin: 1.5rem 0 2.5rem 0;
+}
+
+body.quarto-dark .vip-module-lock-card {
+  background: linear-gradient(145deg, rgba(26, 32, 44, 0.95) 0%, rgba(30, 41, 59, 0.8) 100%);
+  border-color: rgba(245, 158, 11, 0.35);
+  box-shadow: 0 10px 30px -4px rgba(0, 0, 0, 0.4);
+}
+
+.vip-lock-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.35rem 0.85rem;
+  border-radius: 9999px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  background: rgba(217, 119, 6, 0.15);
+  color: #b45309;
+  border: 1px solid rgba(217, 119, 6, 0.3);
+}
+
+body.quarto-dark .vip-lock-badge {
+  background: rgba(245, 158, 11, 0.15);
+  color: #fbbf24;
+  border-color: rgba(245, 158, 11, 0.3);
+}
+
+.vip-module-lock-title {
+  font-size: 1.35rem;
+  font-weight: 800;
+  color: var(--text-strong, #0f172a);
+  margin: 0;
+  line-height: 1.35;
+}
+
+.vip-module-lock-desc {
+  max-width: 620px;
+  font-size: 0.92rem;
+  line-height: 1.65;
+  color: var(--text-muted, #64748b);
+  margin: 0;
+}
+
+.vip-module-features {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.75rem;
+  width: 100%;
+  max-width: 580px;
+  margin: 0.5rem 0;
+  text-align: left;
+}
+
+.vip-feat-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-main, #1e293b);
+  padding: 0.45rem 0.75rem;
+  background: rgba(255, 255, 255, 0.7);
+  border-radius: 8px;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+}
+
+body.quarto-dark .vip-feat-item {
+  background: rgba(15, 23, 42, 0.6);
+  color: #e2e8f0;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.vip-btn-lg {
+  padding: 0.75rem 1.4rem;
+  font-size: 0.96rem;
+  border-radius: 10px;
+}
+/* Dynamic Question Navigation Index */
+.vip-dynamic-toc {
+  background: var(--bg-surface, #ffffff);
+  border: 1px solid var(--border-light, rgba(15, 23, 42, 0.1));
+  border-radius: 12px;
+  padding: 1.25rem 1.5rem;
+  margin-bottom: 2rem;
+  box-shadow: 0 4px 15px -2px rgba(15, 23, 42, 0.05);
+}
+.vip-toc-title {
+  font-weight: 700;
+  font-size: 0.98rem;
+  color: var(--text-strong, #0f172a);
+  margin-bottom: 0.85rem;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.vip-toc-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 0.5rem 1rem;
+  max-height: 380px;
+  overflow-y: auto;
+  padding-right: 0.5rem;
+}
+.vip-toc-item {
+  font-size: 0.84rem;
+  color: var(--text-main, #334155);
+  text-decoration: none !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0.3rem 0.5rem;
+  border-radius: 6px;
+  transition: all 0.2s;
+}
+.vip-toc-item:hover {
+  background: rgba(37, 99, 235, 0.08);
+  color: #2563eb;
+}
+body.quarto-dark .vip-dynamic-toc {
+  background: #161b22;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+body.quarto-dark .vip-toc-item {
+  color: #cbd5e1;
+}
+body.quarto-dark .vip-toc-item:hover {
+  background: rgba(56, 189, 248, 0.12);
+  color: #38bdf8;
+}
+
+/* ==========================================================================
+   Lesson Footer Minimalist Resource Strip (Low Visual Footprint)
+   ========================================================================== */
+.lesson-footer-recommend {
+  margin: 2.2rem 0 1.2rem 0 !important;
+  padding: 0.85rem 1.15rem !important;
+  border-radius: 10px !important;
+  background: #fbfbf9 !important;
+  border: 1px solid rgba(15, 23, 42, 0.07) !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.02) !important;
+  font-size: 0.86rem !important;
+  line-height: 1.5 !important;
+}
+
+body.quarto-dark .lesson-footer-recommend {
+  background: #151b22 !important;
+  border-color: rgba(255, 255, 255, 0.07) !important;
+  box-shadow: none !important;
+}
+
+.rec-row {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  flex-wrap: wrap !important;
+  gap: 0.85rem 1.25rem !important;
+}
+
+.rec-item {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 0.55rem !important;
+  flex-wrap: wrap !important;
+  color: #475569 !important;
+}
+
+body.quarto-dark .rec-item {
+  color: #94a3b8 !important;
+}
+
+.rec-tag {
+  font-size: 0.75rem !important;
+  font-weight: 700 !important;
+  padding: 0.15rem 0.5rem !important;
+  border-radius: 5px !important;
+  letter-spacing: 0.02em !important;
+  white-space: nowrap !important;
+}
+
+.rec-tag-interview {
+  background: #fdf5f2 !important;
+  color: #cc6644 !important;
+  border: 1px solid rgba(204, 102, 68, 0.25) !important;
+}
+
+body.quarto-dark .rec-tag-interview {
+  background: rgba(217, 119, 87, 0.15) !important;
+  color: #f09a7d !important;
+  border-color: rgba(217, 119, 87, 0.3) !important;
+}
+
+.rec-tag-tools {
+  background: #f0f7ff !important;
+  color: #2563eb !important;
+  border: 1px solid rgba(37, 99, 235, 0.2) !important;
+}
+
+body.quarto-dark .rec-tag-tools {
+  background: rgba(56, 189, 248, 0.12) !important;
+  color: #38bdf8 !important;
+  border-color: rgba(56, 189, 248, 0.25) !important;
+}
+
+.rec-desc {
+  color: #334155 !important;
+  font-weight: 500 !important;
+}
+
+body.quarto-dark .rec-desc {
+  color: #cbd5e1 !important;
+}
+
+.rec-link {
+  color: #2563eb !important;
+  font-weight: 600 !important;
+  text-decoration: none !important;
+  transition: all 0.15s ease !important;
+  white-space: nowrap !important;
+}
+
+.rec-link:hover {
+  color: #1d4ed8 !important;
+  text-decoration: underline !important;
+  text-underline-offset: 3px !important;
+}
+
+body.quarto-dark .rec-link {
+  color: #38bdf8 !important;
+}
+
+body.quarto-dark .rec-link:hover {
+  color: #7dd3fc !important;
+}
+
+.rec-link-highlight {
+  color: #cc6644 !important;
+  font-weight: 650 !important;
+}
+
+.rec-link-highlight:hover {
+  color: #b35536 !important;
+}
+
+body.quarto-dark .rec-link-highlight {
+  color: #f09a7d !important;
+}
+
+.rec-sep {
+  color: #cbd5e1 !important;
+  margin: 0 0.15rem !important;
+}
+
+body.quarto-dark .rec-sep {
+  color: #475569 !important;
+}
+</style>
+<script>
+/**
+ * HPC & AI Infra Interview VIP Client Decryption & Unlock Engine
+ *
+ * Per-buyer envelope scheme (see scripts/VIP_PAYWALL.md):
+ *   - All paid content is AES-256-GCM encrypted under a single random content
+ *     key CK. CK itself is never shipped in plaintext.
+ *   - A license manifest (assets/vip-licenses.json) carries, per buyer, an
+ *     "envelope" = AES-GCM wrap of CK under a PBKDF2 key derived from that
+ *     buyer's card. To unlock: normalize the card, derive the wrap key with the
+ *     manifest KDF params, try each envelope until one unwraps to CK, then
+ *     decrypt the page containers with CK.
+ *   - Revoking a leaked card = dropping its envelope on the next build. Other
+ *     buyers are unaffected.
+ * Uses only WebCrypto primitives shared with Node: SHA-256, PBKDF2, AES-GCM.
+ */
+(function() {
+  'use strict';
+
+  const STORAGE_KEY = 'hpc_vip_license';
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+
+  // Helper: Base64 to Uint8Array
+  function base64ToBytes(base64) {
+    const binString = atob(base64);
+    const bytes = new Uint8Array(binString.length);
+    for (let i = 0; i < binString.length; i++) {
+      bytes[i] = binString.charCodeAt(i);
+    }
+    return bytes;
+  }
+
+  // Normalize a buyer card identically to the Node side (vip_crypto.mjs).
+  function normalizeCard(card) {
+    return String(card).trim().toUpperCase();
+  }
+
+  // Resolve the license manifest URL robustly from ANY page depth.
+  // The site is served under the GitHub Pages project prefix
+  // https://hsthanb4.github.io/hpclearning/ , so the manifest always lives at
+  // <site-root>assets/vip-licenses.json where <site-root> is the pathname
+  // prefix up to and including '/hpclearning/'. We derive the root from
+  // location.pathname (never a hardcoded origin) so it works identically on
+  // the live host and on local/other-host previews (where we fall back to '/').
+  // This is depth-independent: a saved-card or ?key= auto-unlock on a shallow
+  // page (/hpclearning/index.html) or a deep one
+  // (/hpclearning/inference/<tutorial>/README.html) both resolve correctly.
+  function siteRoot() {
+    const path = window.location.pathname;
+    const marker = '/hpclearning/';
+    const idx = path.indexOf(marker);
+    if (idx !== -1) {
+      return path.slice(0, idx + marker.length);
+    }
+    // Local preview or any other host without the project prefix: the site
+    // root is '/', so the manifest sits at /assets/vip-licenses.json.
+    return '/';
+  }
+
+  function manifestUrl() {
+    return siteRoot() + 'assets/vip-licenses.json';
+  }
+
+  // Derive the per-card AES-GCM wrap key via PBKDF2 using manifest KDF params.
+  async function deriveWrapKey(card, kdf) {
+    const baseKey = await window.crypto.subtle.importKey(
+      'raw',
+      enc.encode(normalizeCard(card)),
+      { name: 'PBKDF2' },
+      false,
+      ['deriveKey']
+    );
+    return window.crypto.subtle.deriveKey(
+      {
+        name: 'PBKDF2',
+        salt: base64ToBytes(kdf.salt),
+        iterations: kdf.iterations,
+        hash: kdf.hash || 'SHA-256'
+      },
+      baseKey,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt']
+    );
+  }
+
+  // Try to unwrap CK from a single envelope with a candidate wrap key.
+  // Returns an imported AES-GCM content key on success, or null on failure.
+  async function unwrapCk(envelope, wrapKey) {
+    try {
+      const iv = base64ToBytes(envelope.wrapIv);
+      const wrapped = base64ToBytes(envelope.wrapped);
+      const ckBuf = await window.crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv: iv },
+        wrapKey,
+        wrapped
+      );
+      const ckBytes = new Uint8Array(ckBuf);
+      if (ckBytes.length !== 32) return null;
+      return await window.crypto.subtle.importKey(
+        'raw',
+        ckBytes,
+        { name: 'AES-GCM' },
+        false,
+        ['decrypt']
+      );
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // Decrypt single block with an imported content key (CK).
+  async function decryptBlock(ivBase64, cipherBase64, contentKey) {
+    const iv = base64ToBytes(ivBase64);
+    const cipher = base64ToBytes(cipherBase64);
+    const decryptedBuf = await window.crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: iv },
+      contentKey,
+      cipher
+    );
+    return dec.decode(decryptedBuf);
+  }
+
+  // Toast Notification
+  function showToast(message, duration = 3500) {
+    let toast = document.getElementById('hpc-vip-toast');
+    if (!toast) {
+      toast = document.createElement('div');
+      toast.id = 'hpc-vip-toast';
+      toast.className = 'vip-toast';
+      document.body.appendChild(toast);
+    }
+    toast.innerHTML = message;
+    toast.classList.add('show');
+    setTimeout(() => {
+      toast.classList.remove('show');
+    }, duration);
+  }
+
+  // Initialize VIP Engine
+  const hpcVip = {
+    currentKey: null,
+    isUnlocked: false,
+    manifest: null,
+    contentKey: null,
+
+    // Fetch and cache the license manifest. Resolves to the manifest object or
+    // null if it cannot be loaded.
+    async loadManifest() {
+      if (this.manifest) return this.manifest;
+      try {
+        const res = await fetch(manifestUrl(), { cache: 'no-cache' });
+        if (!res.ok) return null;
+        const data = await res.json();
+        if (!data || !data.kdf || !Array.isArray(data.envelopes)) return null;
+        this.manifest = data;
+        return data;
+      } catch (e) {
+        console.warn('Failed to load VIP license manifest:', e);
+        return null;
+      }
+    },
+
+    // Recover the content key CK from a buyer card by iterating envelopes.
+    // Returns an imported AES-GCM content key, or null if no envelope unwraps.
+    async recoverContentKey(card) {
+      const manifest = await this.loadManifest();
+      if (!manifest) return null;
+      const wrapKey = await deriveWrapKey(card, manifest.kdf);
+      for (const envelope of manifest.envelopes) {
+        const ck = await unwrapCk(envelope, wrapKey);
+        if (ck) return ck;
+      }
+      return null;
+    },
+
+    async init() {
+      // Defense-in-depth: unwrap any lock card if pandoc accidentally rendered it in <pre><code>
+      document.querySelectorAll('.vip-locked-container .vip-lock-card').forEach(card => {
+        const code = card.querySelector('pre code');
+        if (code && (code.textContent.includes('vip-btn') || code.textContent.includes('openModal()'))) {
+          card.innerHTML = code.textContent;
+        }
+      });
+
+      this.injectModal();
+      this.injectTopBanner();
+
+      // Check URL query parameter: ?key=... or ?vip_key=...
+      const urlParams = new URLSearchParams(window.location.search);
+      const urlKey = urlParams.get('key') || urlParams.get('vip_key');
+
+      if (urlKey) {
+        const success = await this.unlock(urlKey, true);
+        if (success) {
+          showToast('🎉 <b>恭喜！VIP 课程已自动为您一键解锁！</b>', 4500);
+          // Clean URL without refresh
+          try {
+            const cleanUrl = window.location.pathname + window.location.hash;
+            window.history.replaceState({}, document.title, cleanUrl);
+          } catch (e) {}
+          return;
+        }
+      }
+
+      // Check localStorage
+      const savedKey = localStorage.getItem(STORAGE_KEY);
+      if (savedKey) {
+        await this.unlock(savedKey, false);
+      } else {
+        this.updateUI(false);
+      }
+    },
+
+    async unlock(key, isUserInput = false) {
+      if (!key || !key.trim()) return false;
+      const trimmed = key.trim();
+
+      const containers = document.querySelectorAll('.vip-locked-container');
+
+      try {
+        // Recover CK from the card via the envelope manifest.
+        const contentKey = await this.recoverContentKey(trimmed);
+        if (!contentKey) {
+          throw new Error('No envelope matched this card');
+        }
+
+        // If there are locked containers, validate CK by decrypting the first.
+        if (containers.length > 0) {
+          const first = containers[0];
+          const iv = first.getAttribute('data-iv');
+          const cipher = first.getAttribute('data-cipher');
+          if (iv && cipher) {
+            await decryptBlock(iv, cipher, contentKey);
+          }
+        }
+
+        // Validation passed. Persist the card and unlock.
+        this.currentKey = trimmed;
+        this.contentKey = contentKey;
+        this.isUnlocked = true;
+        localStorage.setItem(STORAGE_KEY, trimmed);
+
+        // Decrypt all containers (no-op when there are none on this page).
+        await this.decryptAll(contentKey);
+        this.updateUI(true);
+        if (window.gtag) {
+          window.gtag('event', isUserInput ? 'vip_unlock_success' : 'vip_auto_unlock', {
+            page_path: location.pathname
+          });
+        }
+
+        if (isUserInput) {
+          showToast('✨ <b>VIP 密钥验证成功！全部参考答案已解锁。</b>');
+          this.closeModal();
+        }
+        return true;
+      } catch (err) {
+        console.warn('VIP Key validation failed:', err);
+        if (isUserInput) {
+          const alertBox = document.getElementById('vip-modal-alert');
+          if (alertBox) {
+            alertBox.className = 'vip-modal-alert error';
+            alertBox.innerText = '❌ 密钥无效或已失效，请核对微店发货卡密后重试。';
+          }
+        } else {
+          localStorage.removeItem(STORAGE_KEY);
+          this.updateUI(false);
+        }
+        return false;
+      }
+    },
+
+    async decryptAll(contentKey) {
+      if (!contentKey) contentKey = this.contentKey;
+      if (!contentKey && this.currentKey) {
+        contentKey = await this.recoverContentKey(this.currentKey);
+        this.contentKey = contentKey;
+      }
+      if (!contentKey) return;
+
+      const containers = document.querySelectorAll('.vip-locked-container');
+      for (const container of containers) {
+        const iv = container.getAttribute('data-iv');
+        const cipher = container.getAttribute('data-cipher');
+        const card = container.querySelector('.vip-lock-card');
+        let contentBox = container.querySelector('.vip-decrypted-content');
+        if (!contentBox) {
+          contentBox = document.createElement('div');
+          contentBox.className = 'vip-decrypted-content';
+          container.appendChild(contentBox);
+        }
+
+        if (iv && cipher) {
+          try {
+            const html = await decryptBlock(iv, cipher, contentKey);
+            contentBox.innerHTML = html;
+            if (card) card.style.display = 'none';
+            contentBox.style.display = 'block';
+          } catch (e) {
+            console.error('Failed to decrypt container:', e);
+          }
+        }
+      }
+
+      // Dynamically build a Question Navigation Index for long chapters
+      const contentBoxes = document.querySelectorAll('.vip-decrypted-content');
+      contentBoxes.forEach(box => {
+        if (box.querySelector('.vip-dynamic-toc')) return;
+        const qHeadings = box.querySelectorAll('h2, h3');
+        if (qHeadings.length > 3) {
+          const tocDiv = document.createElement('div');
+          tocDiv.className = 'vip-dynamic-toc';
+          tocDiv.innerHTML = '<div class="vip-toc-title">📑 本章题目快速跳转导航（共 ' + qHeadings.length + ' 题）</div><div class="vip-toc-list"></div>';
+          const list = tocDiv.querySelector('.vip-toc-list');
+          qHeadings.forEach((h, idx) => {
+            const anchorId = 'q-anchor-' + (idx + 1);
+            h.id = anchorId;
+            const a = document.createElement('a');
+            a.className = 'vip-toc-item';
+            a.href = '#' + anchorId;
+            a.innerText = h.innerText.replace(/^[#\s]+/, '');
+            list.appendChild(a);
+          });
+          box.insertBefore(tocDiv, box.firstChild);
+        }
+      });
+    },
+
+    lock() {
+      localStorage.removeItem(STORAGE_KEY);
+      this.currentKey = null;
+      this.contentKey = null;
+      this.isUnlocked = false;
+
+      // Reset DOM
+      const containers = document.querySelectorAll('.vip-locked-container');
+      for (const container of containers) {
+        const card = container.querySelector('.vip-lock-card');
+        const contentBox = container.querySelector('.vip-decrypted-content');
+        if (card) card.style.display = 'flex';
+        if (contentBox) {
+          contentBox.style.display = 'none';
+          contentBox.innerHTML = '';
+        }
+      }
+
+      this.updateUI(false);
+      showToast('🔒 已退出 VIP 授权状态');
+    },
+
+    updateNavbar(unlocked) {
+      if (document.documentElement.lang === 'en') return;
+      let navItem = document.getElementById('vip-nav-item');
+      if (!navItem) {
+        const navList = document.querySelector('.navbar-nav.ms-auto') || document.querySelector('.navbar-nav');
+        if (navList) {
+          navItem = document.createElement('li');
+          navItem.id = 'vip-nav-item';
+          navItem.className = 'nav-item';
+          navList.insertBefore(navItem, navList.firstChild);
+        }
+      }
+      if (navItem) {
+        if (unlocked) {
+          navItem.innerHTML = `<a class="nav-link" href="javascript:void(0)" onclick="window.hpcVip.openModal()" title="VIP 密钥已生效，点击可查看或复制" style="display:inline-flex;align-items:center;padding:0.25rem 0.35rem;"><span class="hpc-vip-pill unlocked"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.5"/></svg>VIP 已解锁</span></a>`;
+        } else {
+          navItem.innerHTML = `<a class="nav-link" href="javascript:void(0)" onclick="window.hpcVip.openModal()" title="输入卡密即可解锁全站付费内容" style="display:inline-flex;align-items:center;padding:0.25rem 0.35rem;"><span class="hpc-vip-pill"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5.5" cy="8" r="2.75"/><path d="M8.25 8H14M11.75 8v2.25"/></svg>密钥解锁</span></a>`;
+        }
+      }
+    },
+
+    updateUI(unlocked) {
+      if (document.documentElement.lang === 'en') return;
+      this.updateNavbar(unlocked);
+      const banner = document.getElementById('vip-page-banner');
+      if (!banner) return;
+
+      // #vip-page-banner is only injected on regular lessons without .vip-locked-container;
+      // render lightweight recommendation strip with depth-safe siteRoot() URL.
+      const path = window.location.pathname;
+      const interviewUrl = siteRoot() + 'interview/index.html';
+
+      // Only lessons that actually run an LLM / external API benefit from an
+      // API-quota note, so payai is gated to an allowlist of those paths.
+      const apiLessonPrefixes = ['/inference/', '/rl/'];
+      const needsApiQuota = apiLessonPrefixes.some(p => path.includes(p));
+
+      const apiItem = needsApiQuota ? `
+          <div class="rec-item">
+            <span class="rec-tag rec-tag-tools">API 额度</span>
+            <span class="rec-desc">跑本模块示例需要海外 LLM API 额度，可按需充值：</span>
+            <a href="https://payai.top?utm_source=hpclearning&utm_medium=footer&utm_campaign=footer" target="_blank" class="rec-link rec-link-highlight">payai.top</a>
+            <span class="rec-sep">·</span>
+            <a href="https://payai.win?utm_source=hpclearning&utm_medium=footer&utm_campaign=footer" target="_blank" class="rec-link">payai.win</a>
+          </div>` : '';
+
+      banner.className = 'lesson-footer-recommend';
+      banner.innerHTML = `
+        <div class="rec-row">
+          <div class="rec-item">
+            <span class="rec-tag rec-tag-interview">面试进阶</span>
+            <span class="rec-desc">大厂高频面试真题与手撕 Kernel：</span>
+            <a href="${interviewUrl}" class="rec-link">面试真题题库 &rarr;</a>
+          </div>${apiItem}
+        </div>
+      `;
+    },
+
+    copyKey() {
+      if (this.currentKey) {
+        navigator.clipboard.writeText(this.currentKey).then(() => {
+          showToast('✅ 密钥已复制到剪贴板！');
+        }).catch(() => {
+          prompt('您的 VIP 密钥如下，请长按复制：', this.currentKey);
+        });
+      }
+    },
+
+    injectTopBanner() {
+      if (document.getElementById('vip-page-banner')) return;
+
+      // Pages that already carry their own lesson-level lock card
+      // (.vip-locked-container) must not get the site-wide promo banner:
+      // two stacked lock cards read as two different paid products, and the
+      // banner's copy ("面试核心题库") is about a different surface anyway.
+      if (document.querySelector('.vip-locked-container')) return;
+
+      // Do not inject on root homepage
+      const path = window.location.pathname;
+      const isRoot = path === '/' || path.endsWith('/index.html') || path.endsWith('/hpclearning/') || path.endsWith('/hpclearning/index.html');
+      const isLesson = path.includes('/train/') || path.includes('/cuda/') || path.includes('/triton/') ||
+                       path.includes('/cutlass/') || path.includes('/mlir/') || path.includes('/runtime/') ||
+                       path.includes('/inference/') || path.includes('/platform/') || path.includes('/rl/') ||
+                       path.includes('/diagnostics/') || path.includes('/cheatsheet/') || path.includes('/system_design/') ||
+                       path.includes('/interview/');
+      if (isRoot && !isLesson) return;
+
+      const mainContent = document.querySelector('main.content') || document.querySelector('main');
+      if (!mainContent) return;
+
+      const banner = document.createElement('div');
+      banner.id = 'vip-page-banner';
+      banner.className = 'vip-top-banner locked';
+
+      // Move to the very end of the article: right before .course-pagination if present
+      const pagination = document.querySelector('.course-pagination');
+      if (pagination && pagination.parentNode) {
+        pagination.parentNode.insertBefore(banner, pagination);
+      } else {
+        mainContent.appendChild(banner);
+      }
+    },
+
+    injectModal() {
+      if (document.getElementById('vip-unlock-modal-backdrop')) return;
+      if (window.location.pathname.includes('/en/') || (document.documentElement.lang || '').toLowerCase().startsWith('en')) return;
+
+      const modalHtml = `
+        <div id="vip-unlock-modal-backdrop" class="vip-modal-backdrop">
+          <div class="vip-modal">
+            <button class="vip-modal-close" onclick="window.hpcVip.closeModal()">&times;</button>
+            <div class="vip-modal-header">
+              <div class="vip-modal-title">🔐 激活 VIP 面试课程</div>
+              <div class="vip-modal-subtitle">输入在微店购买后自动收到的专属解锁密钥</div>
+            </div>
+            <div id="vip-modal-alert" class="vip-modal-alert"></div>
+            <div class="vip-input-group">
+              <label class="vip-input-label" for="vip-license-input">专属 VIP 解锁密钥 (License Key)</label>
+              <input id="vip-license-input" class="vip-input" type="text" placeholder="例如：HPC-VIP-XXXX-XXXX" autocomplete="off" />
+            </div>
+            <div class="vip-modal-footer">
+              <button class="vip-btn vip-btn-primary" style="width:100%; padding:0.75rem; font-size:0.95rem;" onclick="window.hpcVip.handleModalSubmit()">
+                🚀 立即验证并解锁全部内容
+              </button>
+              <div class="vip-modal-footer-hint">
+                还没有解锁密钥？<a href="https://weidian.com/item.html?itemID=7884224812&utm_source=hpclearning&utm_medium=modal&utm_campaign=modal" target="_blank">前往微店下单获取卡密（也可在闲鱼搜索 archer中了箭 人工发卡）&rarr;</a>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+
+      const div = document.createElement('div');
+      div.innerHTML = modalHtml;
+      document.body.appendChild(div.firstElementChild);
+
+      // Handle Enter key in input
+      const input = document.getElementById('vip-license-input');
+      if (input) {
+        input.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            window.hpcVip.handleModalSubmit();
+          }
+        });
+      }
+
+      // Close modal when clicking backdrop
+      const backdrop = document.getElementById('vip-unlock-modal-backdrop');
+      if (backdrop) {
+        backdrop.addEventListener('click', (e) => {
+          if (e.target === backdrop) {
+            window.hpcVip.closeModal();
+          }
+        });
+      }
+    },
+
+    openModal() {
+      const backdrop = document.getElementById('vip-unlock-modal-backdrop');
+      const input = document.getElementById('vip-license-input');
+      const alertBox = document.getElementById('vip-modal-alert');
+      if (alertBox) alertBox.className = 'vip-modal-alert';
+      if (input && this.currentKey) input.value = this.currentKey;
+      if (backdrop) {
+        backdrop.classList.add('active');
+        setTimeout(() => input && input.focus(), 100);
+      }
+    },
+
+    closeModal() {
+      const backdrop = document.getElementById('vip-unlock-modal-backdrop');
+      if (backdrop) backdrop.classList.remove('active');
+    },
+
+    async handleModalSubmit() {
+      const input = document.getElementById('vip-license-input');
+      if (!input || !input.value.trim()) {
+        const alertBox = document.getElementById('vip-modal-alert');
+        if (alertBox) {
+          alertBox.className = 'vip-modal-alert error';
+          alertBox.innerText = '请输入您的 VIP 解锁密钥';
+        }
+        return;
+      }
+      await this.unlock(input.value.trim(), true);
+    }
+  };
+
+  window.hpcVip = hpcVip;
+
+  // Auto initialize on DOM ready
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => hpcVip.init());
+  } else {
+    hpcVip.init();
+  }
+})();
+</script>
+<script>
+(function () {
+  function resolveAssetUrl(relPath) {
+    var rootMeta = document.querySelector('meta[name="quarto:offset"]');
+    var offset = rootMeta ? rootMeta.getAttribute("content") || "./" : "./";
+    return offset + relPath;
+  }
+
+  // Always load privacy-respecting funnel telemetry (zero-error no-op when static-only).
+  if (!window.HpcTelemetry && !document.querySelector('script[data-hpc-telemetry="1"]')) {
+    var ft = document.createElement("script");
+    ft.src = resolveAssetUrl("assets/funnel-telemetry.js");
+    ft.defer = true;
+    ft.dataset.hpcTelemetry = "1";
+    document.body.appendChild(ft);
+  }
+
+  var apiBase = window.HPC_BILLING_API_BASE || (window.HPC_BILLING_CONFIG && window.HPC_BILLING_CONFIG.apiBase);
+  if (!apiBase || typeof apiBase !== "string" || !/^https?:\/\//.test(apiBase)) {
+    return;
+  }
+
+  window.HPC_BILLING_CONFIG = Object.assign({ apiBase: apiBase }, window.HPC_BILLING_CONFIG || {});
+
+  function wireHooks() {
+    if (!window.HpcBilling) return;
+    document.querySelectorAll("[data-checkout-plan]").forEach(function (btn) {
+      if (btn.dataset.hpcBillingBound) return;
+      btn.dataset.hpcBillingBound = "1";
+      btn.addEventListener("click", function (ev) {
+        var plan = btn.getAttribute("data-checkout-plan");
+        if (!plan) return;
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        window.HpcBilling.launchCheckout(plan);
+      }, true);
+    });
+  }
+
+  if (window.HpcBilling) {
+    wireHooks();
+    return;
+  }
+
+  var script = document.createElement("script");
+  script.src = resolveAssetUrl("assets/global-auth.js");
+  script.defer = true;
+  script.dataset.apiBase = apiBase;
+  script.onload = wireHooks;
+  document.body.appendChild(script);
+})();
+</script>
+<script>
+/* HTML flow diagrams (generated by scripts/mermaid_to_html.py).
+ * Boxes are laid out by CSS from their real text, so labels never overflow.
+ * This script only (1) stacks left-to-right diagrams vertically when the column is
+ * too narrow and (2) draws the connector arrows + edge labels between laid-out boxes. */
+(function () {
+  "use strict";
+  var NS = "http://www.w3.org/2000/svg";
+  var uid = 0;
+
+  // Left-to-right chains that do not fit the column are stacked top-to-bottom instead
+  // of squeezing their boxes. Widest chains are stacked first until nothing overflows.
+  function fitModes(root) {
+    var comps = Array.prototype.slice.call(root.querySelectorAll(".fd-comp.fd-lr[data-minw]"));
+    comps.forEach(function (c) { c.classList.remove("fd-vert"); });
+    var avail = root.clientWidth - 8;
+    comps.sort(function (a, b) { return +b.dataset.minw - +a.dataset.minw; });
+    comps.forEach(function (c) { if (+c.dataset.minw > avail) c.classList.add("fd-vert"); });
+    for (var i = 0; i < comps.length && root.scrollWidth > root.clientWidth + 1; i++) {
+      comps[i].classList.add("fd-vert");
+    }
+  }
+
+  function box(el, base) {
+    var r = el.getBoundingClientRect();
+    return { l: r.left - base.left, t: r.top - base.top, r: r.right - base.left, b: r.bottom - base.top,
+             w: r.width, h: r.height, cx: r.left - base.left + r.width / 2, cy: r.top - base.top + r.height / 2 };
+  }
+
+  function bez(p, t) {
+    var u = 1 - t;
+    return [u*u*u*p[0] + 3*u*u*t*p[2] + 3*u*t*t*p[4] + t*t*t*p[6],
+            u*u*u*p[1] + 3*u*u*t*p[3] + 3*u*t*t*p[5] + t*t*t*p[7]];
+  }
+
+  // point at fraction t of the total length of a polyline
+  function along(pts, t) {
+    var segs = [], total = 0;
+    for (var i = 1; i < pts.length; i++) {
+      var L = Math.hypot(pts[i][0] - pts[i-1][0], pts[i][1] - pts[i-1][1]);
+      segs.push(L); total += L;
+    }
+    var want = total * t;
+    for (var j = 0; j < segs.length; j++) {
+      if (want <= segs[j] || j === segs.length - 1) {
+        var f = segs[j] ? want / segs[j] : 0;
+        return [pts[j][0] + (pts[j+1][0] - pts[j][0]) * f, pts[j][1] + (pts[j+1][1] - pts[j][1]) * f];
+      }
+      want -= segs[j];
+    }
+    return pts[0];
+  }
+
+  // Catmull-Rom through the waypoints, as cubic Bezier segments
+  function smooth(pts) {
+    var d = "M" + pts[0][0] + "," + pts[0][1];
+    for (var i = 0; i < pts.length - 1; i++) {
+      var p0 = pts[i - 1] || pts[i], p1 = pts[i], p2 = pts[i + 1], p3 = pts[i + 2] || p2;
+      d += " C" + (p1[0] + (p2[0] - p0[0]) / 6) + "," + (p1[1] + (p2[1] - p0[1]) / 6) + " " +
+           (p2[0] - (p3[0] - p1[0]) / 6) + "," + (p2[1] - (p3[1] - p1[1]) / 6) + " " + p2[0] + "," + p2[1];
+    }
+    return d;
+  }
+
+  function hit(a, b, pad) {
+    return a.l < b.r + pad && a.r > b.l - pad && a.t < b.b + pad && a.b > b.t - pad;
+  }
+
+  function contains(a, b) { return a.l <= b.l && a.t <= b.t && a.r >= b.r && a.b >= b.b; }
+
+  function svgEl(tag, attrs) {
+    var e = document.createElementNS(NS, tag);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    return e;
+  }
+
+  function draw(root, pass) {
+    pass = pass || 0;
+    if (!pass) {  // fresh layout: undo gap growth from earlier passes
+      root.querySelectorAll(".fd-gap[data-grow]").forEach(function (g) { g.style.removeProperty("--grow"); g.removeAttribute("data-grow"); });
+    }
+    var edges = root.querySelectorAll(":scope > .fd-e");
+    var old = root.querySelector(":scope > svg.fd-svg"), oldLayer = root.querySelector(":scope > .fd-labels");
+    if (old) { old.setAttribute("width", 0); old.setAttribute("height", 0); }
+    if (oldLayer) oldLayer.innerHTML = "";
+    fitModes(root);
+    if (!edges.length) return;
+    var rr = root.getBoundingClientRect();
+    if (!rr.width) return;  // hidden (collapsed callout, inactive tab)
+    // coordinates relative to the root's scrollable padding box (where the svg is anchored)
+    var base = { left: rr.left + root.clientLeft - root.scrollLeft, top: rr.top + root.clientTop - root.scrollTop,
+                 width: root.clientWidth, height: root.clientHeight };
+
+    var svg = root.querySelector(":scope > svg.fd-svg");
+    var layer = root.querySelector(":scope > .fd-labels");
+    if (!svg) {
+      var id = "fd" + (++uid);
+      svg = svgEl("svg", { "class": "fd-svg", "aria-hidden": "true" });
+      svg.dataset.mid = id;
+      var defs = svgEl("defs", {});
+      ["solid", "dash", "thick"].forEach(function (k) {
+        var m = svgEl("marker", { id: id + "-" + k, viewBox: "0 0 10 10", refX: "9", refY: "5",
+          markerWidth: k === "thick" ? "9" : "8", markerHeight: k === "thick" ? "9" : "8",
+          markerUnits: "userSpaceOnUse", orient: "auto-start-reverse" });
+        m.appendChild(svgEl("path", { d: "M0,0 L10,5 L0,10 z", "class": "fd-head fd-head-" + k }));
+        defs.appendChild(m);
+      });
+      svg.appendChild(defs);
+      root.insertBefore(svg, root.firstChild);
+      layer = document.createElement("div");
+      layer.className = "fd-labels";
+      root.appendChild(layer);
+    }
+    var mid = svg.dataset.mid;
+    svg.setAttribute("width", Math.max(root.scrollWidth, base.width));
+    svg.setAttribute("height", Math.max(root.scrollHeight, base.height));
+    while (svg.childNodes.length > 1) svg.removeChild(svg.lastChild);
+    layer.innerHTML = "";
+
+    var find = function (nid) {
+      var all = root.querySelectorAll("[data-nid]");
+      for (var i = 0; i < all.length; i++) if (all[i].dataset.nid === nid) return all[i];
+      return null;
+    };
+    var obstacles = [];
+    root.querySelectorAll(".fd-node, .fd-sg-title").forEach(function (n) { obstacles.push(box(n, base)); });
+
+    // 1) choose sides for every edge
+    var specs = [];
+    edges.forEach(function (e) {
+      var s = find(e.dataset.s), t = find(e.dataset.t);
+      if (!s || !t) return;
+      var S = box(s, base), T = box(t, base);
+      if (contains(S, T) || contains(T, S)) return;  // edge into own container: implied by nesting
+      var h = Math.max(T.l - S.r, S.l - T.r), v = Math.max(T.t - S.b, S.t - T.b);
+      var spec = { e: e, S: S, T: T };
+      if (h >= v && h > 0) { spec.o = "h"; spec.ss = T.l >= S.r ? "r" : "l"; spec.ts = spec.ss === "r" ? "l" : "r"; }
+      else if (v > 0) { spec.o = "v"; spec.ss = T.t >= S.b ? "b" : "t"; spec.ts = spec.ss === "b" ? "t" : "b"; }
+      else { spec.o = "h"; spec.ss = T.cx >= S.cx ? "r" : "l"; spec.ts = spec.ss === "r" ? "l" : "r"; }
+      specs.push(spec);
+    });
+
+    // 2) spread several edges sharing one side of a box
+    var ports = {};
+    function port(el, side, spec, other) {
+      var key = el + "|" + side;
+      (ports[key] = ports[key] || []).push({ spec: spec, end: other });
+    }
+    specs.forEach(function (sp) {
+      port(sp.e.dataset.s, sp.ss, sp, "s");
+      port(sp.e.dataset.t, sp.ts, sp, "t");
+    });
+    Object.keys(ports).forEach(function (key) {
+      var list = ports[key];
+      var horiz = /\|[tb]$/.test(key);
+      list.sort(function (a, b) {
+        var oa = a.end === "s" ? a.spec.T : a.spec.S, ob = b.end === "s" ? b.spec.T : b.spec.S;
+        return horiz ? oa.cx - ob.cx : oa.cy - ob.cy;
+      });
+      list.forEach(function (it, i) {
+        it.spec[it.end + "f"] = (i + 1) / (list.length + 1);
+      });
+    });
+
+    // 3) paths + labels
+    var placed = [], backLanes = 0, sgBoxes = [], grow = [];
+    root.querySelectorAll(".fd-sg").forEach(function (n) { sgBoxes.push(box(n, base)); });
+    specs.forEach(function (sp) {
+      var S = sp.S, T = sp.T, sf = sp.sf || 0.5, tf = sp.tf || 0.5;
+      function pt(B, side, f) {
+        if (side === "r") return [B.r, B.t + B.h * f];
+        if (side === "l") return [B.l, B.t + B.h * f];
+        if (side === "b") return [B.l + B.w * f, B.b];
+        return [B.l + B.w * f, B.t];
+      }
+      var a = pt(S, sp.ss, sf), b = pt(T, sp.ts, tf), p;
+      var back = (sp.o === "v" && sp.ss === "t" && S.t - T.b > 60) || (sp.o === "h" && sp.ss === "l" && S.l - T.r > 60);
+      if (back) {
+        // feedback edge: go around the outside of everything between the two boxes
+        var lane = 22 + (backLanes++) * 12;
+        var all = obstacles.concat(sgBoxes), W = root.scrollWidth, H = root.scrollHeight;
+        if (sp.o === "v") {
+          // down out of the source, along the outer lane, then into the top of the target
+          var left = (S.cx + T.cx) / 2 < W / 2, lx = left ? Math.min(S.l, T.l) : Math.max(S.r, T.r);
+          all.forEach(function (o) { if (o.b > T.t && o.t < S.b) lx = left ? Math.min(lx, o.l) : Math.max(lx, o.r); });
+          lx = left ? Math.max(lx - lane, 4) : Math.min(lx + lane, W - 4);
+          var yb = S.b + 10 + backLanes * 4, yt = T.t - 10 - backLanes * 4;
+          a = [S.cx, S.b]; b = [T.cx, T.t];
+          sp.route = [a, [a[0], yb], [lx, yb], [lx, yt], [b[0], yt], b];
+        } else {
+          var up = (S.cy + T.cy) / 2 < H / 2, ly = up ? Math.min(S.t, T.t) : Math.max(S.b, T.b);
+          all.forEach(function (o) { if (o.r > T.l && o.l < S.r) ly = up ? Math.min(ly, o.t) : Math.max(ly, o.b); });
+          ly = up ? Math.max(ly - lane, 4) : Math.min(ly + lane, H - 4);
+          var xa = S.r + 10 + backLanes * 4, xb = T.l - 10 - backLanes * 4;
+          a = [S.r, S.cy]; b = [T.l, T.cy];
+          sp.route = [a, [xa, a[1]], [xa, ly], [xb, ly], [xb, b[1]], b];
+        }
+        p = [a[0], a[1], a[0], a[1], b[0], b[1], b[0], b[1]];
+      } else if (sp.o === "h") {
+        var c = Math.max(18, Math.abs(b[0] - a[0]) / 2);
+        var sx = sp.ss === "r" ? 1 : -1;
+        p = [a[0], a[1], a[0] + sx * c, a[1], b[0] - sx * c, b[1], b[0], b[1]];
+      } else {
+        var d = Math.max(16, Math.abs(b[1] - a[1]) / 2);
+        var sy = sp.ss === "b" ? 1 : -1;
+        p = [a[0], a[1], a[0], a[1] + sy * d, b[0], b[1] - sy * d, b[0], b[1]];
+      }
+      var via = (sp.e.dataset.via || "").split(",").filter(Boolean).map(find).filter(Boolean);
+      if (via.length && !sp.route) {
+        var pts = via.map(function (dn) { var D = box(dn, base); return [D.cx, D.cy]; });
+        var f = pts[0], l = pts[pts.length - 1];
+        var vert = Math.abs(f[1] - S.cy) >= Math.abs(f[0] - S.cx);
+        var a2 = vert ? [S.cx, f[1] > S.cy ? S.b : S.t] : [f[0] > S.cx ? S.r : S.l, S.cy];
+        var b2 = vert ? [T.cx, l[1] > T.cy ? T.b : T.t] : [l[0] > T.cx ? T.r : T.l, T.cy];
+        sp.route = [a2].concat(pts, [b2]);
+        sp.smooth = true;
+        p = [a2[0], a2[1], a2[0], a2[1], b2[0], b2[1], b2[0], b2[1]];
+      }
+      var k = sp.e.dataset.k;
+      var d = sp.smooth ? smooth(sp.route) : sp.route
+        ? "M" + sp.route.map(function (q) { return q[0] + "," + q[1]; }).join(" L")
+        : "M" + p[0] + "," + p[1] + " C" + p[2] + "," + p[3] + " " + p[4] + "," + p[5] + " " + p[6] + "," + p[7];
+      var path = svgEl("path", { d: d, "class": "fd-edge fd-edge-" + k + (sp.route ? " fd-edge-back" : "") });
+      if (sp.e.dataset.h === "1") path.setAttribute("marker-end", "url(#" + mid + "-" + k + ")");
+      if (sp.e.dataset.b === "1") path.setAttribute("marker-start", "url(#" + mid + "-" + k + ")");
+      svg.appendChild(path);
+
+      if (sp.e.innerHTML.trim()) {
+        var lab = document.createElement("div");
+        lab.className = "fd-label";
+        lab.innerHTML = sp.e.innerHTML;
+        layer.appendChild(lab);
+        var w = lab.offsetWidth, h = lab.offsetHeight, best = null;
+        var ts = [0.5, 0.38, 0.62, 0.28, 0.72, 0.18, 0.82];
+        // try along the path first, then beside it (label still touches its line)
+        var offs = [[0, 0], [w / 2 + 6, 0], [-w / 2 - 6, 0], [0, h / 2 + 5], [0, -h / 2 - 5]];
+        for (var oi = 0; oi < offs.length && !best; oi++) {
+          for (var i = 0; i < ts.length && !best; i++) {
+            var q = sp.route ? along(sp.route, ts[i]) : bez(p, ts[i]);
+            var cx = q[0] + offs[oi][0], cy = q[1] + offs[oi][1];
+            var r = { l: cx - w / 2, t: cy - h / 2, r: cx + w / 2, b: cy + h / 2 };
+            if (r.l < 0 || r.t < 0 || r.r > root.scrollWidth || r.b > root.scrollHeight) continue;
+            var clash = obstacles.some(function (o) { return hit(r, o, 2); }) || placed.some(function (o) { return hit(r, o, 3); });
+            if (!clash) best = r;
+          }
+        }
+        if (!best) {
+          // just before the arrowhead, in the gap in front of the target box
+          var end = sp.route ? sp.route[sp.route.length - 1] : [p[6], p[7]];
+          var prev = sp.route ? sp.route[sp.route.length - 2] : [p[4], p[5]];
+          var dx = end[0] - prev[0], dy = end[1] - prev[1];
+          var near = Math.abs(dy) >= Math.abs(dx)
+            ? [[end[0], end[1] - Math.sign(dy || 1) * (h / 2 + 4)]]
+            : [[end[0] - Math.sign(dx || 1) * (w / 2 + 4), end[1]]];
+          near.push([near[0][0] + w + 6, near[0][1]], [near[0][0] - w - 6, near[0][1]]);
+          for (var ni = 0; ni < near.length && !best; ni++) {
+            var r2 = { l: near[ni][0] - w / 2, t: near[ni][1] - h / 2, r: near[ni][0] + w / 2, b: near[ni][1] + h / 2 };
+            if (r2.l < 0 || r2.t < 0 || r2.r > root.scrollWidth) continue;
+            if (!obstacles.some(function (o) { return hit(r2, o, 1); }) && !placed.some(function (o) { return hit(r2, o, 2); })) best = r2;
+          }
+        }
+        if (!best && pass < 4) grow.push({ S: S, T: T, w: w, h: h, o: sp.o });
+        if (!best) {
+          var q0 = sp.route ? along(sp.route, 0.5) : bez(p, 0.5);
+          best = { l: q0[0] - w / 2, t: q0[1] - h / 2, r: q0[0] + w / 2, b: q0[1] + h / 2 };
+          lab.classList.add("fd-label-tight");
+        }
+        placed.push(best);
+        lab.style.left = best.l + "px";
+        lab.style.top = best.t + "px";
+      }
+    });
+
+    // labels that found no free spot: widen the rank gap they sit in, then redo
+    if (grow.length) {
+      var gaps = Array.prototype.slice.call(root.querySelectorAll(".fd-gap")), changed = false;
+      grow.forEach(function (g) {
+        gaps.forEach(function (el) {
+          var G = box(el, base), vert = G.w <= 2;  // vertical gap = thin horizontal spacer
+          var lo = vert ? Math.min(g.S.cy, g.T.cy) : Math.min(g.S.cx, g.T.cx);
+          var hi = vert ? Math.max(g.S.cy, g.T.cy) : Math.max(g.S.cx, g.T.cx);
+          var a = vert ? G.t : G.l, b = vert ? G.b : G.r;
+          if (a >= lo && b <= hi && !el.dataset.grow) {
+            el.dataset.grow = "1";
+            el.style.setProperty("--grow", Math.ceil((vert ? g.h : g.w) + 12) + "px");
+            changed = true;
+          }
+        });
+      });
+      if (changed) draw(root, pass + 1);
+    }
+  }
+
+  function init() {
+    var roots = document.querySelectorAll(".fd.fd-flow");
+    if (!roots.length) return;
+    var pending = new Set(), raf = 0;
+    function schedule(r) {
+      pending.add(r);
+      if (!raf) raf = requestAnimationFrame(function () {
+        raf = 0;
+        var list = Array.from(pending); pending.clear();
+        list.forEach(draw);
+      });
+    }
+    // only width changes matter; height changes are caused by our own layout passes
+    var ro = "ResizeObserver" in window ? new ResizeObserver(function (es) {
+      es.forEach(function (e) {
+        var w = Math.round(e.contentRect.width);
+        if (e.target._fdW !== w) { e.target._fdW = w; schedule(e.target); }
+      });
+    }) : null;
+    roots.forEach(function (r) { r.classList.add("fd-js"); schedule(r); if (ro) ro.observe(r); });
+    window.addEventListener("resize", function () { roots.forEach(schedule); });
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { roots.forEach(schedule); });
+    window.addEventListener("load", function () { roots.forEach(schedule); });
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+  else init();
+})();
+</script>
+<style>
+  #hpc-progress-widget {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    z-index: 1020;
+    width: 232px;
+    padding: 11px 13px;
+    border-radius: 12px;
+    border: 1px solid var(--border-light, rgba(9, 9, 11, 0.09));
+    background: var(--bg-surface, #ffffff);
+    box-shadow: var(--shadow-md, 0 6px 20px rgba(9, 9, 11, 0.08));
+    font-size: 12.5px;
+    color: var(--text-main, #3f3f46);
+    line-height: 1.45;
+  }
+  body.quarto-dark #hpc-progress-widget {
+    background: var(--bg-surface, #111215);
+    border-color: var(--border-light, rgba(255, 255, 255, 0.09));
+    color: var(--text-main, #d4d4d8);
+  }
+  #hpc-progress-widget .hpc-progress-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  #hpc-progress-widget .hpc-progress-row strong {
+    color: var(--text-strong, #09090b);
+    font-size: 12.5px;
+    font-weight: 700;
+  }
+  #hpc-progress-widget .hpc-dock-streak {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 9999px;
+    background: var(--primary-soft, rgba(29, 78, 216, 0.08));
+    color: var(--primary-accent, #1d4ed8);
+  }
+  #hpc-progress-widget .hpc-progress-count {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-variant-numeric: tabular-nums;
+    font-size: 11.5px;
+    color: var(--text-muted, #71717a);
+  }
+  #hpc-progress-widget .hpc-progress-bar {
+    height: 5px;
+    margin: 7px 0 9px;
+    border-radius: 9999px;
+    background: var(--bg-subtle, #f4f4f5);
+    overflow: hidden;
+  }
+  #hpc-progress-widget .hpc-progress-fill {
+    height: 100%;
+    width: 0;
+    border-radius: 9999px;
+    background: var(--primary-accent, #1d4ed8);
+    transition: width 0.2s ease;
+  }
+  #hpc-progress-widget .hpc-dock-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  #hpc-progress-widget .hpc-mark-btn {
+    flex: 1 1 auto;
+    padding: 6px 8px;
+    border-radius: 8px;
+    border: 1px solid var(--border-strong, rgba(9, 9, 11, 0.16));
+    background: var(--bg-canvas-alt, #fafafa);
+    color: var(--text-strong, #09090b);
+    font-weight: 600;
+    font-size: 11.5px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  }
+  #hpc-progress-widget .hpc-mark-btn:hover {
+    border-color: var(--primary-accent, #1d4ed8);
+    color: var(--primary-accent, #1d4ed8);
+    background: var(--primary-soft, rgba(29, 78, 216, 0.07));
+  }
+  #hpc-progress-widget .hpc-mark-btn.done {
+    background: var(--status-ok, #15803d);
+    border-color: var(--status-ok, #15803d);
+    color: #ffffff;
+  }
+  body.quarto-dark #hpc-progress-widget .hpc-mark-btn.done {
+    background: #16a34a;
+    border-color: #16a34a;
+    color: #ffffff;
+  }
+  #hpc-progress-widget .hpc-icon-btn {
+    flex: 0 0 auto;
+    padding: 6px 8px;
+    border-radius: 8px;
+    border: 1px solid var(--border-strong, rgba(9, 9, 11, 0.16));
+    background: var(--bg-surface, #ffffff);
+    color: var(--text-muted, #71717a);
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+  }
+  #hpc-progress-widget .hpc-icon-btn:hover {
+    border-color: var(--primary-accent, #1d4ed8);
+    color: var(--primary-accent, #1d4ed8);
+    background: var(--primary-soft, rgba(29, 78, 216, 0.07));
+  }
+  a.hpc-completed-link::after {
+    content: " ✓";
+    color: var(--status-ok, #15803d);
+    font-weight: 700;
+  }
+  @media (max-width: 1199px) {
+    #hpc-progress-widget {
+      position: static;
+      width: 100%;
+      max-width: none;
+      margin: 2rem 0 0;
+      padding: 12px 14px;
+      box-shadow: none;
+    }
+  }
+</style>
+<script>
+(function () {
+  const TOTAL_LESSONS = 108;
+  window.HPC_TOTAL_LESSONS = TOTAL_LESSONS;
+  var meta = document.querySelector('meta[name="quarto:offset"]');
+  var offset = meta ? meta.getAttribute('content') || './' : './';
+  var s = document.createElement('script');
+  s.src = offset + 'assets/hpc-experience.js';
+  s.defer = true;
+  document.body.appendChild(s);
+})();
+</script>
+<script id="quarto-html-after-body" type="application/javascript">
+  window.document.addEventListener("DOMContentLoaded", function (event) {
+    // Ensure there is a toggle, if there isn't float one in the top right
+    if (window.document.querySelector('.quarto-color-scheme-toggle') === null) {
+      const a = window.document.createElement('a');
+      a.classList.add('top-right');
+      a.classList.add('quarto-color-scheme-toggle');
+      a.href = "";
+      a.onclick = function() { try { window.quartoToggleColorScheme(); } catch {} return false; };
+      const i = window.document.createElement("i");
+      i.classList.add('bi');
+      a.appendChild(i);
+      window.document.body.appendChild(a);
+    }
+    setColorSchemeToggle(hasAlternateSentinel())
+    const icon = "";
+    const anchorJS = new window.AnchorJS();
+    anchorJS.options = {
+      placement: 'right',
+      icon: icon
+    };
+    anchorJS.add('.anchored');
+    const isCodeAnnotation = (el) => {
+      for (const clz of el.classList) {
+        if (clz.startsWith('code-annotation-')) {                     
+          return true;
+        }
+      }
+      return false;
+    }
+    const onCopySuccess = function(e) {
+      // button target
+      const button = e.trigger;
+      // don't keep focus
+      button.blur();
+      // flash "checked"
+      button.classList.add('code-copy-button-checked');
+      var currentTitle = button.getAttribute("title");
+      button.setAttribute("title", "已复制");
+      let tooltip;
+      if (window.bootstrap) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "已复制");
+        tooltip = new bootstrap.Tooltip(button, 
+          { trigger: "manual", 
+            customClass: "code-copy-button-tooltip",
+            offset: [0, -8]});
+        tooltip.show();    
+      }
+      setTimeout(function() {
+        if (tooltip) {
+          tooltip.hide();
+          button.removeAttribute("data-bs-title");
+          button.removeAttribute("data-bs-toggle");
+          button.removeAttribute("data-bs-placement");
+        }
+        button.setAttribute("title", currentTitle);
+        button.classList.remove('code-copy-button-checked');
+      }, 1000);
+      // clear code selection
+      e.clearSelection();
+    }
+    const getTextToCopy = function(trigger) {
+      const outerScaffold = trigger.parentElement.cloneNode(true);
+      const codeEl = outerScaffold.querySelector('code');
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+    const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+      text: getTextToCopy
+    });
+    clipboard.on('success', onCopySuccess);
+    if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+      const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+        text: getTextToCopy,
+        container: window.document.getElementById('quarto-embedded-source-code-modal')
+      });
+      clipboardModal.on('success', onCopySuccess);
+    }
+      var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+      var mailtoRegex = new RegExp(/^mailto:/);
+        var filterRegex = new RegExp("https:\/\/learn\.payai\.win\/");
+      var isInternal = (href) => {
+          return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+      }
+      // Inspect non-navigation links and adorn them if external
+     var links = window.document.querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      for (var i=0; i<links.length; i++) {
+        const link = links[i];
+        if (!isInternal(link.href)) {
+          // undo the damage that might have been done by quarto-nav.js in the case of
+          // links that we want to consider external
+          if (link.dataset.originalHref !== undefined) {
+            link.href = link.dataset.originalHref;
+          }
+        }
+      }
+    function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+      const config = {
+        allowHTML: true,
+        maxWidth: 500,
+        delay: 100,
+        arrow: false,
+        appendTo: function(el) {
+            return el.parentElement;
+        },
+        interactive: true,
+        interactiveBorder: 10,
+        theme: 'quarto',
+        placement: 'bottom-start',
+      };
+      if (contentFn) {
+        config.content = contentFn;
+      }
+      if (onTriggerFn) {
+        config.onTrigger = onTriggerFn;
+      }
+      if (onUntriggerFn) {
+        config.onUntrigger = onUntriggerFn;
+      }
+      window.tippy(el, config); 
+    }
+    const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+    for (var i=0; i<noterefs.length; i++) {
+      const ref = noterefs[i];
+      tippyHover(ref, function() {
+        // use id or data attribute instead here
+        let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+        try { href = new URL(href).hash; } catch {}
+        const id = href.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note) {
+          return note.innerHTML;
+        } else {
+          return "";
+        }
+      });
+    }
+    const xrefs = window.document.querySelectorAll('a.quarto-xref');
+    const processXRef = (id, note) => {
+      // Strip column container classes
+      const stripColumnClz = (el) => {
+        el.classList.remove("page-full", "page-columns");
+        if (el.children) {
+          for (const child of el.children) {
+            stripColumnClz(child);
+          }
+        }
+      }
+      stripColumnClz(note)
+      if (id === null || id.startsWith('sec-')) {
+        // Special case sections, only their first couple elements
+        const container = document.createElement("div");
+        if (note.children && note.children.length > 2) {
+          container.appendChild(note.children[0].cloneNode(true));
+          for (let i = 1; i < note.children.length; i++) {
+            const child = note.children[i];
+            if (child.tagName === "P" && child.innerText === "") {
+              continue;
+            } else {
+              container.appendChild(child.cloneNode(true));
+              break;
+            }
+          }
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(container);
+          }
+          return container.innerHTML
+        } else {
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(note);
+          }
+          return note.innerHTML;
+        }
+      } else {
+        // Remove any anchor links if they are present
+        const anchorLink = note.querySelector('a.anchorjs-link');
+        if (anchorLink) {
+          anchorLink.remove();
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        if (note.classList.contains("callout")) {
+          return note.outerHTML;
+        } else {
+          return note.innerHTML;
+        }
+      }
+    }
+    for (var i=0; i<xrefs.length; i++) {
+      const xref = xrefs[i];
+      tippyHover(xref, undefined, function(instance) {
+        instance.disable();
+        let url = xref.getAttribute('href');
+        let hash = undefined; 
+        if (url.startsWith('#')) {
+          hash = url;
+        } else {
+          try { hash = new URL(url).hash; } catch {}
+        }
+        if (hash) {
+          const id = hash.replace(/^#\/?/, "");
+          const note = window.document.getElementById(id);
+          if (note !== null) {
+            try {
+              const html = processXRef(id, note.cloneNode(true));
+              instance.setContent(html);
+            } finally {
+              instance.enable();
+              instance.show();
+            }
+          } else {
+            // See if we can fetch this
+            fetch(url.split('#')[0])
+            .then(res => res.text())
+            .then(html => {
+              const parser = new DOMParser();
+              const htmlDoc = parser.parseFromString(html, "text/html");
+              const note = htmlDoc.getElementById(id);
+              if (note !== null) {
+                const html = processXRef(id, note);
+                instance.setContent(html);
+              } 
+            }).finally(() => {
+              instance.enable();
+              instance.show();
+            });
+          }
+        } else {
+          // See if we can fetch a full url (with no hash to target)
+          // This is a special case and we should probably do some content thinning / targeting
+          fetch(url)
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.querySelector('main.content');
+            if (note !== null) {
+              // This should only happen for chapter cross references
+              // (since there is no id in the URL)
+              // remove the first header
+              if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+                note.children[0].remove();
+              }
+              const html = processXRef(null, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      }, function(instance) {
+      });
+    }
+        let selectedAnnoteEl;
+        const selectorForAnnotation = ( cell, annotation) => {
+          let cellAttr = 'data-code-cell="' + cell + '"';
+          let lineAttr = 'data-code-annotation="' +  annotation + '"';
+          const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+          return selector;
+        }
+        const selectCodeLines = (annoteEl) => {
+          const doc = window.document;
+          const targetCell = annoteEl.getAttribute("data-target-cell");
+          const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+          const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+          const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+          const lineIds = lines.map((line) => {
+            return targetCell + "-" + line;
+          })
+          let top = null;
+          let height = null;
+          let parent = null;
+          if (lineIds.length > 0) {
+              //compute the position of the single el (top and bottom and make a div)
+              const el = window.document.getElementById(lineIds[0]);
+              top = el.offsetTop;
+              height = el.offsetHeight;
+              parent = el.parentElement.parentElement;
+            if (lineIds.length > 1) {
+              const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+              const bottom = lastEl.offsetTop + lastEl.offsetHeight;
+              height = bottom - top;
+            }
+            if (top !== null && height !== null && parent !== null) {
+              // cook up a div (if necessary) and position it 
+              let div = window.document.getElementById("code-annotation-line-highlight");
+              if (div === null) {
+                div = window.document.createElement("div");
+                div.setAttribute("id", "code-annotation-line-highlight");
+                div.style.position = 'absolute';
+                parent.appendChild(div);
+              }
+              div.style.top = top - 2 + "px";
+              div.style.height = height + 4 + "px";
+              div.style.left = 0;
+              let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+              if (gutterDiv === null) {
+                gutterDiv = window.document.createElement("div");
+                gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+                gutterDiv.style.position = 'absolute';
+                const codeCell = window.document.getElementById(targetCell);
+                const gutter = codeCell.querySelector('.code-annotation-gutter');
+                gutter.appendChild(gutterDiv);
+              }
+              gutterDiv.style.top = top - 2 + "px";
+              gutterDiv.style.height = height + 4 + "px";
+            }
+            selectedAnnoteEl = annoteEl;
+          }
+        };
+        const unselectCodeLines = () => {
+          const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+          elementsIds.forEach((elId) => {
+            const div = window.document.getElementById(elId);
+            if (div) {
+              div.remove();
+            }
+          });
+          selectedAnnoteEl = undefined;
+        };
+          // Handle positioning of the toggle
+      window.addEventListener(
+        "resize",
+        throttle(() => {
+          elRect = undefined;
+          if (selectedAnnoteEl) {
+            selectCodeLines(selectedAnnoteEl);
+          }
+        }, 10)
+      );
+      function throttle(fn, ms) {
+      let throttle = false;
+      let timer;
+        return (...args) => {
+          if(!throttle) { // first call gets through
+              fn.apply(this, args);
+              throttle = true;
+          } else { // all the others get throttled
+              if(timer) clearTimeout(timer); // cancel #2
+              timer = setTimeout(() => {
+                fn.apply(this, args);
+                timer = throttle = false;
+              }, ms);
+          }
+        };
+      }
+        // Attach click handler to the DT
+        const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+        for (const annoteDlNode of annoteDls) {
+          annoteDlNode.addEventListener('click', (event) => {
+            const clickedEl = event.target;
+            if (clickedEl !== selectedAnnoteEl) {
+              unselectCodeLines();
+              const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+              if (activeEl) {
+                activeEl.classList.remove('code-annotation-active');
+              }
+              selectCodeLines(clickedEl);
+              clickedEl.classList.add('code-annotation-active');
+            } else {
+              // Unselect the line
+              unselectCodeLines();
+              clickedEl.classList.remove('code-annotation-active');
+            }
+          });
+        }
+    const findCites = (el) => {
+      const parentEl = el.parentElement;
+      if (parentEl) {
+        const cites = parentEl.dataset.cites;
+        if (cites) {
+          return {
+            el,
+            cites: cites.split(' ')
+          };
+        } else {
+          return findCites(el.parentElement)
+        }
+      } else {
+        return undefined;
+      }
+    };
+    var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+    for (var i=0; i<bibliorefs.length; i++) {
+      const ref = bibliorefs[i];
+      const citeInfo = findCites(ref);
+      if (citeInfo) {
+        tippyHover(citeInfo.el, function() {
+          var popup = window.document.createElement('div');
+          citeInfo.cites.forEach(function(cite) {
+            var citeDiv = window.document.createElement('div');
+            citeDiv.classList.add('hanging-indent');
+            citeDiv.classList.add('csl-entry');
+            var biblioDiv = window.document.getElementById('ref-' + cite);
+            if (biblioDiv) {
+              citeDiv.innerHTML = biblioDiv.innerHTML;
+            }
+            popup.appendChild(citeDiv);
+          });
+          return popup.innerHTML;
+        });
+      }
+    }
+  });
+  </script>
+<nav class="page-navigation">
+  <div class="nav-page nav-page-previous">
+      <a href="../../articles/fp8-nvfp4-quantization/index.html" class="pagination-link" aria-label="FP8 E4M3/E5M2 与 NVFP4 量化">
+        <i class="bi bi-arrow-left-short"></i> <span class="nav-page-text">FP8 E4M3/E5M2 与 NVFP4 量化</span>
+      </a>          
+  </div>
+  <div class="nav-page nav-page-next">
+  </div>
+</nav>
+</div> <!-- /content -->
+<footer class="footer">
+  <div class="nav-footer">
+    <div class="nav-footer-left">
+<p>HPC &amp; AI Infra 工程平台</p>
+</div>   
+    <div class="nav-footer-center">
+      &nbsp;
+    <div class="toc-actions d-sm-block d-md-none"><ul><li><a href="https://github.com/hsthanb4/hpclearning/issues" class="toc-action"><i class="bi bi-github"></i>反馈问题</a></li></ul></div></div>
+    <div class="nav-footer-right">
+      <ul class="footer-items list-unstyled">
+    <li class="nav-item">
+    <a class="nav-link" href="../../en/about.html">
+<p>关于</p>
+</a>
+  </li>  
+    <li class="nav-item">
+    <a class="nav-link" href="../../en/pricing.html">
+<p>定价</p>
+</a>
+  </li>  
+    <li class="nav-item">
+    <a class="nav-link" href="../../tools/index.html">
+<p>工具</p>
+</a>
+  </li>  
+    <li class="nav-item">
+    <a class="nav-link" href="../../changelog.html">
+<p>更新日志</p>
+</a>
+  </li>  
+    <li class="nav-item">
+    <a class="nav-link" href="../../en/legal/terms.html">
+<p>服务条款</p>
+</a>
+  </li>  
+    <li class="nav-item">
+    <a class="nav-link" href="../../en/legal/privacy.html">
+<p>隐私政策</p>
+</a>
+  </li>  
+    <li class="nav-item">
+    <a class="nav-link" href="../../en/legal/refund.html">
+<p>退款说明</p>
+</a>
+  </li>  
+</ul>
+    </div>
+  </div>
+</footer>
+
+
+
+
+<script src="../../site_libs/quarto-html/zenscroll-min.js"></script>
+</body></html>
